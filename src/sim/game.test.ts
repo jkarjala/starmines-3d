@@ -14,13 +14,15 @@ describe('createSimState', () => {
     expect(state.ship.orientation).toEqual({ x: 0, y: 0, z: 0, w: 1 });
     expect(state.lasers.length).toBe(32);
     expect(state.lasers.every((l) => !l.active)).toBe(true);
-    expect(state.mines).toEqual([]);
+    expect(state.mines.length).toBe(16);
+    expect(state.mines.every((m) => !m.active)).toBe(true);
     expect(state.wave).toBe(0);
     expect(state.hull).toBe(3);
     expect(state.score).toBe(0);
     expect(state.gameOver).toBe(false);
     expect(state.time).toBe(0);
     expect(state.faces.length).toBe(12);
+    expect(typeof state.rng.next).toBe('function');
   });
 });
 
@@ -82,5 +84,89 @@ describe('stepSim', () => {
     expect(state.lasers.every((l) => !l.active)).toBe(true);
     expect(state.score).toBe(0);
     expect(state.time).toBe(0);
+  });
+
+  it('resetSim spawns wave 1 with 5 mines and full hull', () => {
+    const state = createSimState(DEFAULT_CONFIG);
+    state.hull = 1;
+    state.gameOver = true;
+    resetSim(state, DEFAULT_CONFIG);
+    expect(state.wave).toBe(1);
+    expect(state.hull).toBe(3);
+    expect(state.gameOver).toBe(false);
+    expect(state.mines.filter((m) => m.active).length).toBe(5);
+  });
+
+  it('first step from createSimState spawns wave 1', () => {
+    const state = createSimState(DEFAULT_CONFIG);
+    stepSim(state, createInputState(), dt, DEFAULT_CONFIG);
+    expect(state.wave).toBe(1);
+    expect(state.mines.filter((m) => m.active).length).toBe(5);
+    expect(state.flags.waveCleared).toBe(true);
+  });
+
+  it('wave-clear advances wave and spawns next wave', () => {
+    const state = createSimState(DEFAULT_CONFIG);
+    resetSim(state, DEFAULT_CONFIG);
+    expect(state.wave).toBe(1);
+    for (const mine of state.mines) mine.active = false;
+    stepSim(state, createInputState(), dt, DEFAULT_CONFIG);
+    expect(state.wave).toBe(2);
+    expect(state.mines.filter((m) => m.active).length).toBe(6);
+    expect(state.flags.waveCleared).toBe(true);
+  });
+
+  it('no wave-clear while mines remain active', () => {
+    const state = createSimState(DEFAULT_CONFIG);
+    resetSim(state, DEFAULT_CONFIG);
+    stepSim(state, createInputState(), dt, DEFAULT_CONFIG);
+    expect(state.wave).toBe(1);
+    expect(state.flags.waveCleared).toBe(false);
+  });
+
+  it('laser-mine kill via stepSim scores and sets minesDestroyed', () => {
+    const state = createSimState(DEFAULT_CONFIG);
+    resetSim(state, DEFAULT_CONFIG);
+    // Park a mine directly ahead of the nose and fire.
+    const mine = state.mines[0];
+    expect(mine).toBeDefined();
+    if (!mine) return;
+    mine.position = { x: 0, y: 0, z: 20 };
+    mine.velocity = { x: 0, y: 0, z: 0 };
+    const input = createInputState();
+    input.firing = true;
+    // Laser spawns at z=26 moving -Z at 90 u/s; it reaches the mine
+    // (radius 1.6) within a few steps.
+    for (let i = 0; i < 10 && mine.active; i++) {
+      stepSim(state, input, dt, DEFAULT_CONFIG);
+    }
+    expect(mine.active).toBe(false);
+    expect(state.score).toBe(100);
+  });
+
+  it('ship-mine hit via stepSim costs hull and respawns', () => {
+    const state = createSimState(DEFAULT_CONFIG);
+    resetSim(state, DEFAULT_CONFIG);
+    const mine = state.mines[0];
+    if (!mine) return;
+    mine.position = { x: 0, y: 0, z: 28 };
+    mine.velocity = { x: 0, y: 0, z: 0 };
+    stepSim(state, createInputState(), dt, DEFAULT_CONFIG);
+    expect(state.hull).toBe(2);
+    expect(state.flags.shipHitMine).toBe(true);
+    expect(mine.active).toBe(false);
+  });
+
+  it('stepSim is a no-op (except flag clear) when gameOver', () => {
+    const state = createSimState(DEFAULT_CONFIG);
+    resetSim(state, DEFAULT_CONFIG);
+    state.gameOver = true;
+    const posBefore = { ...state.ship.position };
+    const timeBefore = state.time;
+    state.flags.minesDestroyed = 99;
+    stepSim(state, createInputState(), dt, DEFAULT_CONFIG);
+    expect(state.ship.position).toEqual(posBefore);
+    expect(state.time).toBe(timeBefore);
+    expect(state.flags.minesDestroyed).toBe(0);
   });
 });

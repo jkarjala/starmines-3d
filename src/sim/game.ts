@@ -5,6 +5,10 @@ import { createInputState } from './input';
 import type { InputState } from './input';
 import { createLasers, updateLasers } from './lasers';
 import type { Laser } from './lasers';
+import { checkLaserMineCollisions, checkShipMineCollisions, createMines, spawnWave, updateMines } from './mines';
+import type { Mine } from './mines';
+import { createRng } from './rng';
+import type { Rng } from './rng';
 import { createShipScratch, integrateShip, respawnShip } from './ship';
 import type { ShipScratch, ShipState } from './ship';
 import type { Quat } from './quat';
@@ -26,8 +30,7 @@ export interface StepFlags {
 export interface SimState {
   ship: ShipState;
   lasers: Laser[];
-  // M1: empty. M2 replaces this with Mine[].
-  mines: never[];
+  mines: Mine[];
   faces: WallFaceState[];
   score: number;
   wave: number;
@@ -36,6 +39,7 @@ export interface SimState {
   time: number;
   flags: StepFlags;
   scratch: SimScratch;
+  rng: Rng;
 }
 
 export function createSimState(config: SimConfig): SimState {
@@ -48,7 +52,7 @@ export function createSimState(config: SimConfig): SimState {
       alive: true,
     },
     lasers: createLasers(config.laserPoolSize),
-    mines: [],
+    mines: createMines(config.minePoolSize),
     faces: createWallFaces(),
     score: 0,
     wave: 0,
@@ -62,6 +66,7 @@ export function createSimState(config: SimConfig): SimState {
       tmpVec2: { x: 0, y: 0, z: 0 },
       tmpQuat: { x: 0, y: 0, z: 0, w: 1 },
     },
+    rng: createRng(12345),
   };
   return state;
 }
@@ -75,8 +80,17 @@ export function resetSim(state: SimState, config: SimConfig): void {
       laser.life = 0;
     }
   }
+  for (let i = 0; i < state.mines.length; i++) {
+    const mine = state.mines[i];
+    if (mine) {
+      mine.active = false;
+      mine.velocity.x = 0;
+      mine.velocity.y = 0;
+      mine.velocity.z = 0;
+    }
+  }
   state.score = 0;
-  state.wave = 0;
+  state.wave = 1;
   state.hull = config.startHull;
   state.gameOver = false;
   state.time = 0;
@@ -90,6 +104,10 @@ export function resetSim(state: SimState, config: SimConfig): void {
       face.proximity = 0;
     }
   }
+  // Spawn wave 1 from the ship's fresh spawn position. The rng is
+  // intentionally not reseeded: successive resets produce different
+  // layouts, while tests can replace state.rng for determinism.
+  spawnWave(state, config);
 }
 
 export function stepSim(state: SimState, input: InputState, dt: number, config: SimConfig): void {
@@ -102,6 +120,26 @@ export function stepSim(state: SimState, input: InputState, dt: number, config: 
   integrateShip(state.ship, input, dt, config, state.scratch.ship);
   collideArenaSphere(state.ship.position, state.ship.velocity, config.arena.shipRadius, config.arena, state.faces);
   updateLasers(state, input, dt, config);
+  updateMines(state, dt, config);
+  checkLaserMineCollisions(state, config);
+  checkShipMineCollisions(state, config);
+  // Wave clear: every mine inactive (and not game over) advances to
+  // the next wave. This also spawns wave 1 on the first step from a
+  // fresh createSimState (wave 0, empty pool); resetSim already
+  // spawns wave 1, so it does not retrigger while mines are active.
+  let anyMineActive = false;
+  for (let i = 0; i < state.mines.length; i++) {
+    const mine = state.mines[i];
+    if (mine && mine.active) {
+      anyMineActive = true;
+      break;
+    }
+  }
+  if (!state.gameOver && state.mines.length > 0 && !anyMineActive) {
+    state.wave += 1;
+    spawnWave(state, config);
+    state.flags.waveCleared = true;
+  }
 
   const decay = Math.exp(-6.0 * dt);
   for (let i = 0; i < state.faces.length; i++) {

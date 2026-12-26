@@ -1,0 +1,277 @@
+import { describe, expect, it } from 'vitest';
+import { WallFaceId } from './arena';
+import { DEFAULT_CONFIG } from './config';
+import { createSimState } from './game';
+import { checkLaserMineCollisions, checkShipMineCollisions, spawnWave, updateMines } from './mines';
+import { createRng } from './rng';
+
+const dt = DEFAULT_CONFIG.dt;
+
+function stateWithWave(wave: number, seed = 1) {
+  const state = createSimState(DEFAULT_CONFIG);
+  state.rng = createRng(seed);
+  state.wave = wave;
+  spawnWave(state, DEFAULT_CONFIG);
+  return state;
+}
+
+function activeMines(state: ReturnType<typeof createSimState>) {
+  return state.mines.filter((m) => m.active);
+}
+
+describe('spawnWave', () => {
+  it('wave counts are min(4+N, 12) for waves 1-12', () => {
+    for (let wave = 1; wave <= 12; wave++) {
+      const state = stateWithWave(wave, wave * 7 + 1);
+      expect(activeMines(state).length).toBe(Math.min(4 + wave, 12));
+    }
+  });
+
+  it('spawn constraints hold over many seeds', () => {
+    const r = DEFAULT_CONFIG.mineRadius;
+    for (let seed = 1; seed <= 20; seed++) {
+      const state = stateWithWave(1, seed);
+      for (const mine of activeMines(state)) {
+        expect(mine.radius).toBe(r);
+        // Inside outer box shrunk by radius+1.
+        expect(Math.abs(mine.position.x)).toBeLessThanOrEqual(DEFAULT_CONFIG.arena.outerHalf.x - r - 1);
+        expect(Math.abs(mine.position.y)).toBeLessThanOrEqual(DEFAULT_CONFIG.arena.outerHalf.y - r - 1);
+        expect(Math.abs(mine.position.z)).toBeLessThanOrEqual(DEFAULT_CONFIG.arena.outerHalf.z - r - 1);
+        // Outside core grown by radius+2 (at least one axis outside).
+        const insideCore =
+          Math.abs(mine.position.x) <= DEFAULT_CONFIG.arena.coreHalf.x + r + 2 &&
+          Math.abs(mine.position.y) <= DEFAULT_CONFIG.arena.coreHalf.y + r + 2 &&
+          Math.abs(mine.position.z) <= DEFAULT_CONFIG.arena.coreHalf.z + r + 2;
+        expect(insideCore).toBe(false);
+        // >=15 u from ship (spawn 0,0,28).
+        const dx = mine.position.x - state.ship.position.x;
+        const dy = mine.position.y - state.ship.position.y;
+        const dz = mine.position.z - state.ship.position.z;
+        expect(Math.sqrt(dx * dx + dy * dy + dz * dz)).toBeGreaterThanOrEqual(15);
+        // Drift speed 1-3 u/s, unit bobAxis.
+        const speed = Math.hypot(mine.velocity.x, mine.velocity.y, mine.velocity.z);
+        expect(speed).toBeGreaterThanOrEqual(1);
+        expect(speed).toBeLessThanOrEqual(3);
+        expect(Math.hypot(mine.bobAxis.x, mine.bobAxis.y, mine.bobAxis.z)).toBeCloseTo(1);
+      }
+    }
+  });
+
+  it('re-spawning deactivates previous wave mines', () => {
+    const state = stateWithWave(1, 5);
+    expect(activeMines(state).length).toBe(5);
+    state.wave = 3;
+    spawnWave(state, DEFAULT_CONFIG);
+    expect(activeMines(state).length).toBe(7);
+    expect(state.mines.filter((m) => m.active).every((m, i) => state.mines[i]?.active)).toBe(true);
+  });
+});
+
+describe('updateMines', () => {
+  it('integrates drift and advances bobPhase', () => {
+    const state = stateWithWave(1, 3);
+    const mine = activeMines(state)[0];
+    expect(mine).toBeDefined();
+    if (!mine) return;
+    const before = { ...mine.position };
+    const phaseBefore = mine.bobPhase;
+    updateMines(state, dt, DEFAULT_CONFIG);
+    expect(mine.position.x).toBeCloseTo(before.x + mine.velocity.x * dt);
+    expect(mine.position.y).toBeCloseTo(before.y + mine.velocity.y * dt);
+    expect(mine.position.z).toBeCloseTo(before.z + mine.velocity.z * dt);
+    expect(mine.bobPhase).toBeGreaterThan(phaseBefore);
+  });
+
+  it('bounces elastically off outer wall and flashes the face', () => {
+    const state = createSimState(DEFAULT_CONFIG);
+    const mine = state.mines[0];
+    expect(mine).toBeDefined();
+    if (!mine) return;
+    mine.active = true;
+    mine.radius = DEFAULT_CONFIG.mineRadius;
+    mine.position = { x: 38.5, y: 0, z: 0 };
+    mine.velocity = { x: 20, y: 0, z: 0 };
+    mine.bobAxis = { x: 0, y: 1, z: 0 };
+    updateMines(state, dt, DEFAULT_CONFIG);
+    expect(mine.position.x).toBeCloseTo(DEFAULT_CONFIG.arena.outerHalf.x - mine.radius);
+    expect(mine.velocity.x).toBeCloseTo(-20);
+    expect(state.faces[WallFaceId.OuterPosX]?.flash).toBe(1);
+  });
+
+  it('skips inactive mines', () => {
+    const state = createSimState(DEFAULT_CONFIG);
+    const mine = state.mines[0];
+    if (!mine) return;
+    mine.position = { x: 0, y: 0, z: 0 };
+    mine.velocity = { x: 10, y: 0, z: 0 };
+    updateMines(state, dt, DEFAULT_CONFIG);
+    expect(mine.position.x).toBe(0);
+  });
+});
+
+describe('checkLaserMineCollisions', () => {
+  it('hit scores +100 and deactivates both', () => {
+    const state = createSimState(DEFAULT_CONFIG);
+    const mine = state.mines[0];
+    const laser = state.lasers[0];
+    if (!mine || !laser) return;
+    mine.active = true;
+    mine.radius = DEFAULT_CONFIG.mineRadius;
+    mine.position = { x: 10, y: 0, z: 0 };
+    laser.active = true;
+    laser.position = { x: 10.5, y: 0, z: 0 };
+    laser.velocity = { x: 90, y: 0, z: 0 };
+    laser.life = 1;
+    checkLaserMineCollisions(state, DEFAULT_CONFIG);
+    expect(laser.active).toBe(false);
+    expect(mine.active).toBe(false);
+    expect(state.score).toBe(100);
+    expect(state.flags.minesDestroyed).toBe(1);
+  });
+
+  it('miss leaves both active', () => {
+    const state = createSimState(DEFAULT_CONFIG);
+    const mine = state.mines[0];
+    const laser = state.lasers[0];
+    if (!mine || !laser) return;
+    mine.active = true;
+    mine.radius = DEFAULT_CONFIG.mineRadius;
+    mine.position = { x: 10, y: 0, z: 0 };
+    laser.active = true;
+    laser.position = { x: 20, y: 0, z: 0 };
+    laser.life = 1;
+    checkLaserMineCollisions(state, DEFAULT_CONFIG);
+    expect(laser.active).toBe(true);
+    expect(mine.active).toBe(true);
+    expect(state.score).toBe(0);
+    expect(state.flags.minesDestroyed).toBe(0);
+  });
+
+  it('hits within the visual spike radius (1.25x hull radius)', () => {
+    const state = createSimState(DEFAULT_CONFIG);
+    const mine = state.mines[0];
+    const laser = state.lasers[0];
+    if (!mine || !laser) return;
+    mine.active = true;
+    mine.radius = DEFAULT_CONFIG.mineRadius; // 1.6 -> hit radius 2.0
+    mine.position = { x: 10, y: 0, z: 0 };
+    mine.bobPhase = 0;
+    laser.active = true;
+    laser.position = { x: 11.9, y: 0, z: 0 }; // 1.9 from center: outside hull, inside spikes
+    laser.life = 1;
+    checkLaserMineCollisions(state, DEFAULT_CONFIG);
+    expect(laser.active).toBe(false);
+    expect(mine.active).toBe(false);
+    expect(state.score).toBe(100);
+  });
+
+  it('misses beyond the visual spike radius', () => {
+    const state = createSimState(DEFAULT_CONFIG);
+    const mine = state.mines[0];
+    const laser = state.lasers[0];
+    if (!mine || !laser) return;
+    mine.active = true;
+    mine.radius = DEFAULT_CONFIG.mineRadius;
+    mine.position = { x: 10, y: 0, z: 0 };
+    mine.bobPhase = 0;
+    laser.active = true;
+    laser.position = { x: 12.1, y: 0, z: 0 }; // 2.1 from center
+    laser.life = 1;
+    checkLaserMineCollisions(state, DEFAULT_CONFIG);
+    expect(laser.active).toBe(true);
+    expect(mine.active).toBe(true);
+  });
+
+  it('tests against the bobbed center, not the base position', () => {
+    const state = createSimState(DEFAULT_CONFIG);
+    const mine = state.mines[0];
+    const laser = state.lasers[0];
+    if (!mine || !laser) return;
+    mine.active = true;
+    mine.radius = DEFAULT_CONFIG.mineRadius;
+    mine.position = { x: 10, y: 0, z: 0 };
+    mine.bobAxis = { x: 1, y: 0, z: 0 };
+    mine.bobPhase = Math.PI / 2; // effective center x = 10.6
+    laser.active = true;
+    laser.position = { x: 12.2, y: 0, z: 0 }; // 1.6 from bobbed, 2.2 from base
+    laser.life = 1;
+    checkLaserMineCollisions(state, DEFAULT_CONFIG);
+    expect(laser.active).toBe(false);
+    expect(mine.active).toBe(false);
+  });
+});
+
+describe('checkShipMineCollisions', () => {
+  it('hit decrements hull, deactivates mine, respawns ship', () => {
+    const state = createSimState(DEFAULT_CONFIG);
+    const mine = state.mines[0];
+    if (!mine) return;
+    state.ship.position = { x: 20, y: 0, z: 0 };
+    state.ship.velocity = { x: 5, y: 0, z: 0 };
+    mine.active = true;
+    mine.radius = DEFAULT_CONFIG.mineRadius;
+    mine.position = { x: 20.5, y: 0, z: 0 };
+    checkShipMineCollisions(state, DEFAULT_CONFIG);
+    expect(state.hull).toBe(2);
+    expect(mine.active).toBe(false);
+    expect(state.ship.position).toEqual({ x: 0, y: 0, z: 28 });
+    expect(state.ship.velocity).toEqual({ x: 0, y: 0, z: 0 });
+    expect(state.ship.orientation).toEqual({ x: 0, y: 0, z: 0, w: 1 });
+    expect(state.flags.shipHitMine).toBe(true);
+    expect(state.gameOver).toBe(false);
+  });
+
+  it('hull 0 -> gameOver', () => {
+    const state = createSimState(DEFAULT_CONFIG);
+    state.hull = 1;
+    const mine = state.mines[0];
+    if (!mine) return;
+    mine.active = true;
+    mine.radius = DEFAULT_CONFIG.mineRadius;
+    mine.position = { x: 0, y: 0, z: 28 };
+    checkShipMineCollisions(state, DEFAULT_CONFIG);
+    expect(state.hull).toBe(0);
+    expect(state.gameOver).toBe(true);
+  });
+
+  it('only first hit per step', () => {
+    const state = createSimState(DEFAULT_CONFIG);
+    const m0 = state.mines[0];
+    const m1 = state.mines[1];
+    if (!m0 || !m1) return;
+    for (const m of [m0, m1]) {
+      m.active = true;
+      m.radius = DEFAULT_CONFIG.mineRadius;
+      m.position = { x: 0, y: 0, z: 28 };
+    }
+    checkShipMineCollisions(state, DEFAULT_CONFIG);
+    expect(state.hull).toBe(2);
+    expect(state.mines.filter((m) => m.active).length).toBe(1);
+  });
+
+  it('hits the bobbed center within the visual spike radius', () => {
+    const state = createSimState(DEFAULT_CONFIG);
+    const mine = state.mines[0];
+    if (!mine) return;
+    mine.active = true;
+    mine.radius = DEFAULT_CONFIG.mineRadius; // hit radius 2.0, ship+mine = 3.2
+    mine.position = { x: 0, y: 0, z: 24.5 };
+    mine.bobAxis = { x: 0, y: 0, z: 1 };
+    mine.bobPhase = Math.PI / 2; // effective center z = 25.1, 2.9 from ship
+    checkShipMineCollisions(state, DEFAULT_CONFIG);
+    expect(state.hull).toBe(2);
+    expect(mine.active).toBe(false);
+  });
+
+  it('no hit when separated by more than ship+mine radius', () => {
+    const state = createSimState(DEFAULT_CONFIG);
+    const mine = state.mines[0];
+    if (!mine) return;
+    mine.active = true;
+    mine.radius = DEFAULT_CONFIG.mineRadius;
+    mine.position = { x: 0, y: 0, z: 20 }; // 8 u from ship at z=28
+    checkShipMineCollisions(state, DEFAULT_CONFIG);
+    expect(state.hull).toBe(3);
+    expect(mine.active).toBe(true);
+  });
+});

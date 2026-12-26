@@ -1,0 +1,107 @@
+import type { ArenaConfig } from '../sim/config';
+import { MINE_BOB_AMPLITUDE, MINE_HIT_RADIUS_SCALE } from '../sim/mines';
+import type { Mine } from '../sim/mines';
+import type { Vec3 } from '../sim/vec3';
+
+const EPS = 1e-6;
+
+// Slab test against a box centered on the origin with half-extents
+// `half`. Returns the entry t (wantEntry) or exit t, or Infinity on
+// a miss. `dir` must be unit length.
+function rayBox(origin: Vec3, dir: Vec3, half: Vec3, wantEntry: boolean): number {
+  let tmin = -Infinity;
+  let tmax = Infinity;
+  const axes: readonly (readonly [number, number, number])[] = [
+    [origin.x, dir.x, half.x],
+    [origin.y, dir.y, half.y],
+    [origin.z, dir.z, half.z],
+  ];
+  for (const [o, d, h] of axes) {
+    if (Math.abs(d) < 1e-12) {
+      if (Math.abs(o) > h) return Infinity;
+      continue;
+    }
+    let t1 = (-h - o) / d;
+    let t2 = (h - o) / d;
+    if (t1 > t2) {
+      const tmp = t1;
+      t1 = t2;
+      t2 = tmp;
+    }
+    if (t1 > tmin) tmin = t1;
+    if (t2 < tmax) tmax = t2;
+    if (tmin > tmax) return Infinity;
+  }
+  return wantEntry ? tmin : tmax;
+}
+
+// Ray vs mine sphere at the bobbed center with the visual hit radius
+// (same constants as sim collision). Returns t, 0 if the origin is
+// inside the sphere, or Infinity on a miss.
+function rayMine(origin: Vec3, dir: Vec3, mine: Mine): number {
+  const bob = Math.sin(mine.bobPhase) * MINE_BOB_AMPLITUDE;
+  const cx = mine.position.x + mine.bobAxis.x * bob;
+  const cy = mine.position.y + mine.bobAxis.y * bob;
+  const cz = mine.position.z + mine.bobAxis.z * bob;
+  const ocx = origin.x - cx;
+  const ocy = origin.y - cy;
+  const ocz = origin.z - cz;
+  const r = mine.radius * MINE_HIT_RADIUS_SCALE;
+  const b = ocx * dir.x + ocy * dir.y + ocz * dir.z;
+  const c = ocx * ocx + ocy * ocy + ocz * ocz - r * r;
+  const disc = b * b - c;
+  if (disc < 0) return Infinity;
+  const root = Math.sqrt(disc);
+  let t = -b - root;
+  if (t <= EPS) {
+    if (c < 0) return 0; // origin inside the sphere
+    return Infinity;
+  }
+  return t;
+}
+
+// Optional out-param: index of the mine hit, or -1 for an arena hit.
+export interface AimResult {
+  mineIndex: number;
+}
+
+// First hit of the ray (origin + dir * t, dir unit) against the outer
+// arena wall, the inner core, and active mines. Writes the hit point
+// into `out` and returns true; returns false if nothing is hit (the
+// outer wall always hits for an origin inside the arena). When
+// `result` is given, it reports the hit mine index (-1 for arena).
+// No allocations.
+export function raycastAim(
+  origin: Vec3,
+  dir: Vec3,
+  mines: readonly Mine[],
+  arena: ArenaConfig,
+  out: Vec3,
+  result?: AimResult,
+): boolean {
+  let best = Infinity;
+  let bestMine = -1;
+
+  const outerT = rayBox(origin, dir, arena.outerHalf, false);
+  if (outerT > EPS && outerT < best) best = outerT;
+
+  const coreT = rayBox(origin, dir, arena.coreHalf, true);
+  if (coreT > EPS && coreT < best) best = coreT;
+
+  for (let i = 0; i < mines.length; i++) {
+    const mine = mines[i];
+    if (!mine || !mine.active) continue;
+    const t = rayMine(origin, dir, mine);
+    if (t < best) {
+      best = t;
+      bestMine = i;
+    }
+  }
+
+  if (result) result.mineIndex = bestMine;
+  if (!Number.isFinite(best)) return false;
+  out.x = origin.x + dir.x * best;
+  out.y = origin.y + dir.y * best;
+  out.z = origin.z + dir.z * best;
+  return true;
+}

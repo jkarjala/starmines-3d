@@ -26,13 +26,45 @@ Pitch/yaw 2.2 rad/s, roll 3.0 rad/s, mouse 0.0023 rad/px.
 Space brake: `v *= exp(-4·dt)`. Auto-level (T, off by default) damps roll
 toward world-up only. Forward = local -Z.
 
+## Mines & waves (M2)
+`src/sim/mines.ts`: pooled mines (16) with slow drift (1–3 u/s) and a
+sinusoidal bob. `spawnWave` rejection-samples positions inside the outer
+box shrunk by radius+1, outside the core grown by radius+2, and ≥15 u
+from the ship (200 attempts, then a deterministic corridor fallback).
+Mines bounce elastically off arena faces via `collideArenaSphere`.
+Laser–mine is point-vs-sphere at the bobbed center
+(`position + bobAxis * sin(bobPhase) * MINE_BOB_AMPLITUDE`) with the
+visual hit radius `mine.radius * MINE_HIT_RADIUS_SCALE` (1.25×, the
+spike-tip reach): +100 score, both deactivate. Ship–mine is
+sphere–sphere (ship radius + visual mine radius) at the same bobbed
+center: first hit per step only, hull −1, mine deactivated, ship
+respawned; hull ≤ 0 sets `gameOver`. When all mines are inactive and
+not game over, `stepSim` advances `wave` and spawns the next wave.
+`resetSim` respawns the ship and spawns wave 1; `createSimState`
+starts at wave 0 with an inactive pool (the first `stepSim` spawns
+wave 1). Mine placement uses a seeded mulberry32 RNG
+(`src/sim/rng.ts`, `SimState.rng`) for deterministic tests.
+
 ## Rendering
 12 emissive face planes + `LineSegments` grids (spacing 4 u); floor/ceiling
 tinted differently. Outer grids are dim at range and brighten with proximity;
 impact flash is grid-only and outer wall planes stay black (only the grid
 lines brighten). Core faces keep plane `emissiveIntensity` from proximity + flash.
-Pooled ship/laser/mine meshes. Chase camera 7 u back / 3.2 u up,
-smooth-damped `1 - exp(-8·dt)`. DOM HUD (crosshair, score, wave, hull).
+Pooled ship/laser/mine meshes (mines: spiky wireframe icosahedra, slow
+tumble from `state.time`). Chase camera 7 u back / 3.2 u up,
+smooth-damped `1 - exp(-8·dt)`. DOM HUD (crosshair, score, wave, hull,
+pause/game-over overlays); score/wave/hull text updates only on change.
+The crosshair is projected, not fixed at screen center:
+`src/render/aim.ts` raycasts the laser line (nose + forward, using the
+latest sim pose — lasers spawn from `state.ship`, and the interpolated
+render pose lags by up to one tick) against the arena and bobbed
+mines, and `src/render/hud.ts` projects the first hit point to screen
+pixels. A permanent faint 3D sightline (`src/render/sightline.ts`)
+draws the same laser line from nose to first hit whenever pointer-locked;
+when the line hits a mine it brightens in mine red and a wireframe
+sphere at the mine's bobbed center (hit radius) highlights the target.
+`Enter` in `main.ts` calls `resetSim` when `gameOver`; clicking re-locks
+the pointer.
 
 ## Milestones
 - M1: arena, 6DoF flight, proximity glow, wall bounces, lasers.

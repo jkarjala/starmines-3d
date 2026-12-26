@@ -25,7 +25,7 @@ npm test
 npm run typecheck
 ```
 
-## Controls (Milestone 1)
+## Controls (Milestones 1–2)
 
 | Input | Action |
 |---|---|
@@ -37,7 +37,18 @@ npm run typecheck
 | Left click | Fire laser |
 | Space | Brake (exponential damping) |
 | T | Toggle auto-level (roll only) |
+| Enter | Restart after game over |
 | Esc | Release pointer lock (pause) |
 
 The ship drifts with no passive drag. Walls and the inner core bounce elastically
 and flash; walls glow brighter as you approach them.
+
+## Mines, waves, and scoring (Milestone 2)
+
+Each wave spawns `min(4 + wave, 12)` drifting, bobbing mines (radius 1.6) in the
+corridor, at least 15 u from the ship. Destroying a mine with a laser scores
++100. Hitting a mine costs 1 hull (start: 3) and respawns the ship at the spawn
+point with zero velocity; hull 0 is game over — press Enter to restart. Clearing
+all mines advances to the next wave. The HUD shows score, wave, and hull.
+The crosshair is projected onto the first point the laser line will hit
+(a mine or a wall), so it marks where shots land rather than screen center.

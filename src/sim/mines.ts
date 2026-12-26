@@ -1,0 +1,215 @@
+import { collideArenaSphere } from './arena';
+import type { SimConfig } from './config';
+import type { SimState } from './game';
+import type { Rng } from './rng';
+import { respawnShip } from './ship';
+import { vec3Length, vec3Normalize } from './vec3';
+import type { Vec3 } from './vec3';
+
+// Bob offset amplitude (world units) applied along bobAxis. Shared by
+// render (visual position) and collision (effective center) so the
+// hitbox tracks what is drawn.
+export const MINE_BOB_AMPLITUDE = 0.6;
+
+// Collision radius as a multiple of mine.radius. The rendered spike
+// tips reach 1.25 * radius from the center (cone base offset 0.55r +
+// half cone height 0.35r + half cone height 0.35r), so collisions use
+// the visual silhouette instead of the bare hull radius.
+export const MINE_HIT_RADIUS_SCALE = 1.25;
+
+export interface Mine {
+  active: boolean;
+  position: Vec3;
+  velocity: Vec3; // slow drift, bounced off arena faces
+  bobPhase: number; // radians, advances with time
+  bobAxis: Vec3; // unit axis for sinusoidal offset (render/sim shared)
+  radius: number; // config.mineRadius
+}
+
+export function createMines(poolSize: number): Mine[] {
+  const mines: Mine[] = [];
+  for (let i = 0; i < poolSize; i++) {
+    mines.push({
+      active: false,
+      position: { x: 0, y: 0, z: 0 },
+      velocity: { x: 0, y: 0, z: 0 },
+      bobPhase: 0,
+      bobAxis: { x: 0, y: 1, z: 0 },
+      radius: 0,
+    });
+  }
+  return mines;
+}
+
+// Random unit vector from rng, written into out. Retries on a
+// near-zero sample; falls back to +Y if the rng keeps returning
+// degenerate values (never loops forever).
+function randomUnit(out: Vec3, rng: Rng): void {
+  for (let attempt = 0; attempt < 10; attempt++) {
+    out.x = rng.next() * 2 - 1;
+    out.y = rng.next() * 2 - 1;
+    out.z = rng.next() * 2 - 1;
+    if (vec3Length(out) >= 1e-6) {
+      vec3Normalize(out, out);
+      return;
+    }
+  }
+  out.x = 0;
+  out.y = 1;
+  out.z = 0;
+}
+
+// Deterministic corridor points used only if rejection sampling
+// exhausts its attempts. All are inside outer-(radius+1), outside
+// core+(radius+2), and >=15 u from the default spawn (0, 0, 28).
+const FALLBACK_POINTS: readonly (readonly [number, number, number])[] = [
+  [20, 0, 0],
+  [-20, 0, 0],
+  [0, 20, 0],
+  [0, -20, 0],
+  [0, 0, -20],
+  [20, 20, 0],
+  [-20, -20, 0],
+  [20, 0, -20],
+  [-20, 0, 20],
+  [0, 20, -20],
+  [0, -20, 20],
+  [20, -20, -20],
+  [-20, 20, 20],
+  [20, 20, -20],
+  [-20, -20, 20],
+  [0, 0, 20],
+];
+
+// Wave N: count = min(4 + N, 12). Deactivates every mine first, then
+// activates the first `count` pool slots. Positions are rejection-
+// sampled: inside the outer box shrunk by radius+1, outside the core
+// grown by radius+2, and >=15 u from the ship. Drift speed 1-3 u/s,
+// random unit bobAxis, random bobPhase. Uses state.rng.
+export function spawnWave(state: SimState, config: SimConfig): void {
+  const count = Math.min(4 + state.wave, 12);
+  const radius = config.mineRadius;
+  const outerX = config.arena.outerHalf.x - radius - 1;
+  const outerY = config.arena.outerHalf.y - radius - 1;
+  const outerZ = config.arena.outerHalf.z - radius - 1;
+  const coreX = config.arena.coreHalf.x + radius + 2;
+  const coreY = config.arena.coreHalf.y + radius + 2;
+  const coreZ = config.arena.coreHalf.z + radius + 2;
+  const minDistSq = 15 * 15;
+
+  for (let i = 0; i < state.mines.length; i++) {
+    const mine = state.mines[i];
+    if (mine) mine.active = false;
+  }
+
+  const dir: Vec3 = { x: 0, y: 0, z: 0 };
+
+  for (let slot = 0; slot < count && slot < state.mines.length; slot++) {
+    const mine = state.mines[slot];
+    if (!mine) continue;
+
+    let placed = false;
+    for (let attempt = 0; attempt < 200 && !placed; attempt++) {
+      const x = (state.rng.next() * 2 - 1) * outerX;
+      const y = (state.rng.next() * 2 - 1) * outerY;
+      const z = (state.rng.next() * 2 - 1) * outerZ;
+      // Outside the core grown by radius+2: at least one axis outside.
+      if (Math.abs(x) <= coreX && Math.abs(y) <= coreY && Math.abs(z) <= coreZ) continue;
+      const dx = x - state.ship.position.x;
+      const dy = y - state.ship.position.y;
+      const dz = z - state.ship.position.z;
+      if (dx * dx + dy * dy + dz * dz < minDistSq) continue;
+      mine.position.x = x;
+      mine.position.y = y;
+      mine.position.z = z;
+      placed = true;
+    }
+    if (!placed) {
+      const fallback = FALLBACK_POINTS[slot % FALLBACK_POINTS.length];
+      if (fallback) {
+        mine.position.x = fallback[0];
+        mine.position.y = fallback[1];
+        mine.position.z = fallback[2];
+      }
+    }
+
+    randomUnit(dir, state.rng);
+    const speed = 1 + state.rng.next() * 2; // 1-3 u/s
+    mine.velocity.x = dir.x * speed;
+    mine.velocity.y = dir.y * speed;
+    mine.velocity.z = dir.z * speed;
+
+    randomUnit(mine.bobAxis, state.rng);
+    mine.bobPhase = state.rng.next() * Math.PI * 2;
+    mine.radius = radius;
+    mine.active = true;
+  }
+}
+
+// Advance bobPhase, integrate drift, bounce elastically off arena
+// faces (flash on hit, via collideArenaSphere). Drift and bounce use
+// the base position; collisions use the bobbed center
+// (position + bobAxis * sin(phase) * MINE_BOB_AMPLITUDE) so the
+// hitbox matches the rendered mine.
+export function updateMines(state: SimState, dt: number, config: SimConfig): void {
+  for (let i = 0; i < state.mines.length; i++) {
+    const mine = state.mines[i];
+    if (!mine || !mine.active) continue;
+    mine.bobPhase += dt * 1.5;
+    mine.position.x += mine.velocity.x * dt;
+    mine.position.y += mine.velocity.y * dt;
+    mine.position.z += mine.velocity.z * dt;
+    collideArenaSphere(mine.position, mine.velocity, mine.radius, config.arena, state.faces);
+  }
+}
+
+// Laser (point) vs mine sphere at the bobbed center: distSq <
+// (mine.radius * MINE_HIT_RADIUS_SCALE)^2 deactivates both, scores,
+// and counts the kill. Mine-mine collisions ignored.
+export function checkLaserMineCollisions(state: SimState, config: SimConfig): void {
+  for (let li = 0; li < state.lasers.length; li++) {
+    const laser = state.lasers[li];
+    if (!laser || !laser.active) continue;
+    for (let mi = 0; mi < state.mines.length; mi++) {
+      const mine = state.mines[mi];
+      if (!mine || !mine.active) continue;
+      const bob = Math.sin(mine.bobPhase) * MINE_BOB_AMPLITUDE;
+      const dx = laser.position.x - (mine.position.x + mine.bobAxis.x * bob);
+      const dy = laser.position.y - (mine.position.y + mine.bobAxis.y * bob);
+      const dz = laser.position.z - (mine.position.z + mine.bobAxis.z * bob);
+      const r = mine.radius * MINE_HIT_RADIUS_SCALE;
+      if (dx * dx + dy * dy + dz * dz < r * r) {
+        laser.active = false;
+        laser.life = 0;
+        mine.active = false;
+        state.score += config.scorePerMine;
+        state.flags.minesDestroyed++;
+        break; // laser spent; move to next laser
+      }
+    }
+  }
+}
+
+// Ship sphere vs mine sphere at the bobbed center: first hit per
+// step only. Decrements hull, deactivates the mine, respawns the
+// ship (velocity zeroed, orientation identity). hull <= 0 -> gameOver.
+export function checkShipMineCollisions(state: SimState, config: SimConfig): void {
+  const shipRadius = config.arena.shipRadius;
+  for (let mi = 0; mi < state.mines.length; mi++) {
+    const mine = state.mines[mi];
+    if (!mine || !mine.active) continue;
+    const bob = Math.sin(mine.bobPhase) * MINE_BOB_AMPLITUDE;
+    const dx = state.ship.position.x - (mine.position.x + mine.bobAxis.x * bob);
+    const dy = state.ship.position.y - (mine.position.y + mine.bobAxis.y * bob);
+    const dz = state.ship.position.z - (mine.position.z + mine.bobAxis.z * bob);
+    const r = shipRadius + mine.radius * MINE_HIT_RADIUS_SCALE;
+    if (dx * dx + dy * dy + dz * dz < r * r) {
+      mine.active = false;
+      state.hull -= 1;
+      respawnShip(state.ship, config);
+      state.flags.shipHitMine = true;
+      if (state.hull <= 0) state.gameOver = true;
+      break; // only first hit per step; respawn clears overlap
+    }
+  }
+}

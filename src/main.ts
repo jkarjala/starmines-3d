@@ -5,14 +5,17 @@ import { createArenaRenderer } from './render/arena';
 import { createChaseCamera } from './render/camera';
 import { createHud } from './render/hud';
 import { createLaserRenderer } from './render/lasers';
+import { createMineRenderer } from './render/mines';
 import { createScene } from './render/scene';
 import { createShipRenderer } from './render/ship';
+import { createSightline } from './render/sightline';
 import { DEFAULT_CONFIG } from './sim/config';
-import { createSimState, stepSim } from './sim/game';
+import { createSimState, resetSim, stepSim } from './sim/game';
 import { createInputState } from './sim/input';
 
 const config = DEFAULT_CONFIG;
 const state = createSimState(config);
+resetSim(state, config); // spawn wave 1 before the first frame
 const input = createInputState();
 
 const container = document.getElementById('app');
@@ -22,8 +25,10 @@ const { renderer, scene, camera, resize } = createScene(container);
 const arenaRenderer = createArenaRenderer(scene);
 const shipRenderer = createShipRenderer(scene);
 const laserRenderer = createLaserRenderer(scene, config.laserPoolSize);
+const mineRenderer = createMineRenderer(scene, config.minePoolSize, config.mineRadius);
 const chaseCamera = createChaseCamera(camera);
-const hud = createHud();
+const hud = createHud(config);
+const sightline = createSightline(scene, config);
 
 const pointerLockInput = new PointerLockInput();
 pointerLockInput.attach(renderer.domElement, input);
@@ -31,6 +36,17 @@ pointerLockInput.attach(renderer.domElement, input);
 renderer.domElement.addEventListener('click', () => {
   if (!input.locked) {
     renderer.domElement.requestPointerLock();
+  }
+});
+
+// Enter restarts after game over (R is strafe-up, never restart).
+// Pointer lock is re-acquired by clicking the canvas, as before.
+window.addEventListener('keydown', (event) => {
+  if (event.code === 'Enter' && state.gameOver) {
+    resetSim(state, config);
+    input.mouseDX = 0;
+    input.mouseDY = 0;
+    input.firing = false;
   }
 });
 
@@ -83,8 +99,10 @@ function frame(now: number): void {
   arenaRenderer.sync(state);
   shipRenderer.sync(renderPos, renderQuat, input);
   laserRenderer.sync(state);
+  mineRenderer.sync(state);
   chaseCamera.update(renderPos, renderQuat, frameDt);
-  hud.sync(state, input);
+  hud.sync(state, input, camera);
+  sightline.sync(state, input);
   renderer.render(scene, camera);
 }
 
