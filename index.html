@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>StarMines 3D</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <div id="app"></div>
+    <div id="hud">
+      <div id="crosshair" class="hidden">+</div>
+      <div id="controls-hint">
+        W/S thrust &middot; A/D strafe &middot; R/F up/down &middot; Q/E roll &middot;
+        Mouse look &middot; Space brake &middot; T auto-level &middot; Click to fire
+      </div>
+      <div id="pause-overlay">
+        <div class="overlay-title">PAUSED</div>
+        <div class="overlay-text">Click the canvas to resume</div>
+      </div>
+      <div id="game-over-overlay" class="hidden">
+        <div class="overlay-title">GAME OVER</div>
+        <div class="overlay-text">Press Enter to restart</div>
+      </div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

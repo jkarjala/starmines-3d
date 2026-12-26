@@ -1,0 +1,60 @@
+import type { Quat } from './quat';
+import type { Vec3 } from './vec3';
+
+export interface ArenaConfig {
+  outerHalf: Vec3;
+  coreHalf: Vec3;
+  shipRadius: number;
+  warningRange: number;
+}
+
+export interface SimConfig {
+  dt: number;
+  thrust: number;
+  strafeThrust: number;
+  pitchRate: number;
+  yawRate: number;
+  rollRate: number;
+  brakeLambda: number;
+  mouseSensitivity: number;
+  autoLevelRate: number;
+  fireInterval: number;
+  laserSpeed: number;
+  laserLife: number;
+  laserPoolSize: number;
+  minePoolSize: number;
+  mineRadius: number;
+  scorePerMine: number;
+  startHull: number;
+  spawnPosition: Vec3;
+  spawnOrientation: Quat;
+  arena: ArenaConfig;
+}
+
+export const DEFAULT_CONFIG: SimConfig = {
+  dt: 1 / 60,
+  thrust: 30,
+  strafeThrust: 22,
+  pitchRate: 2.2,
+  yawRate: 2.2,
+  rollRate: 3.0,
+  brakeLambda: 4.0,
+  mouseSensitivity: 0.0023,
+  autoLevelRate: 2.0,
+  fireInterval: 0.125,
+  laserSpeed: 90,
+  laserLife: 1.2,
+  laserPoolSize: 32,
+  minePoolSize: 16,
+  mineRadius: 1.6,
+  scorePerMine: 100,
+  startHull: 3,
+  spawnPosition: { x: 0, y: 0, z: 28 },
+  spawnOrientation: { x: 0, y: 0, z: 0, w: 1 },
+  arena: {
+    outerHalf: { x: 40, y: 40, z: 40 },
+    coreHalf: { x: 10, y: 10, z: 10 },
+    shipRadius: 1.2,
+    warningRange: 12,
+  },
+};
