@@ -9,6 +9,7 @@ import { createMineRenderer } from './render/mines';
 import { createScene } from './render/scene';
 import { createShipRenderer } from './render/ship';
 import { createSightline } from './render/sightline';
+import { createParticleRenderer } from './render/particles';
 import { DEFAULT_CONFIG } from './sim/config';
 import { createSimState, resetSim, stepSim } from './sim/game';
 import { createInputState } from './sim/input';
@@ -29,6 +30,7 @@ const mineRenderer = createMineRenderer(scene, config.minePoolSize, config.mineR
 const chaseCamera = createChaseCamera(camera);
 const hud = createHud(config);
 const sightline = createSightline(scene, config);
+const particleRenderer = createParticleRenderer(scene);
 
 const pointerLockInput = new PointerLockInput();
 pointerLockInput.attach(renderer.domElement, input);
@@ -97,12 +99,13 @@ function frame(now: number): void {
   }
 
   arenaRenderer.sync(state);
-  shipRenderer.sync(renderPos, renderQuat, input);
+  shipRenderer.sync(renderPos, renderQuat, input, !state.dying);
   laserRenderer.sync(state);
   mineRenderer.sync(state);
   chaseCamera.update(renderPos, renderQuat, frameDt);
   hud.sync(state, input, camera);
   sightline.sync(state, input);
+  particleRenderer.sync(state, frameDt);
   renderer.render(scene, camera);
 }
 

@@ -23,9 +23,11 @@ export interface SimConfig {
   laserLife: number;
   laserPoolSize: number;
   minePoolSize: number;
+  explosionPoolSize: number;
   mineRadius: number;
   scorePerMine: number;
   startHull: number;
+  deathDelay: number; // seconds the camera holds on the ship explosion before respawn
   spawnPosition: Vec3;
   spawnOrientation: Quat;
   arena: ArenaConfig;
@@ -46,9 +48,11 @@ export const DEFAULT_CONFIG: SimConfig = {
   laserLife: 1.2,
   laserPoolSize: 32,
   minePoolSize: 16,
+  explosionPoolSize: 8,
   mineRadius: 1.6,
   scorePerMine: 100,
   startHull: 3,
+  deathDelay: 1.5,
   spawnPosition: { x: 0, y: 0, z: 28 },
   spawnOrientation: { x: 0, y: 0, z: 0, w: 1 },
   arena: {

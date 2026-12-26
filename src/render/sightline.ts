@@ -55,7 +55,7 @@ export function createSightline(scene: THREE.Scene, config: SimConfig): Sightlin
 
   return {
     sync(state: SimState, input: InputState): void {
-      if (!input.locked) {
+      if (!input.locked || state.dying) {
         line.visible = false;
         highlight.visible = false;
         return;

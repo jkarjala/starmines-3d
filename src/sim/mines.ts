@@ -2,7 +2,6 @@ import { collideArenaSphere } from './arena';
 import type { SimConfig } from './config';
 import type { SimState } from './game';
 import type { Rng } from './rng';
-import { respawnShip } from './ship';
 import { vec3Length, vec3Normalize } from './vec3';
 import type { Vec3 } from './vec3';
 
@@ -163,6 +162,25 @@ export function updateMines(state: SimState, dt: number, config: SimConfig): voi
   }
 }
 
+// Record a one-shot explosion cue for the render layer. First inactive
+// slot wins; overwrites slot 0 when the pool is full.
+function recordExplosion(state: SimState, kind: 'mine' | 'ship', x: number, y: number, z: number): void {
+  let slot = state.explosions[0];
+  for (let i = 0; i < state.explosions.length; i++) {
+    const candidate = state.explosions[i];
+    if (candidate && !candidate.active) {
+      slot = candidate;
+      break;
+    }
+  }
+  if (!slot) return;
+  slot.active = true;
+  slot.kind = kind;
+  slot.position.x = x;
+  slot.position.y = y;
+  slot.position.z = z;
+}
+
 // Laser (point) vs mine sphere at the bobbed center: distSq <
 // (mine.radius * MINE_HIT_RADIUS_SCALE)^2 deactivates both, scores,
 // and counts the kill. Mine-mine collisions ignored.
@@ -182,6 +200,7 @@ export function checkLaserMineCollisions(state: SimState, config: SimConfig): vo
         laser.active = false;
         laser.life = 0;
         mine.active = false;
+        recordExplosion(state, 'mine', mine.position.x + mine.bobAxis.x * bob, mine.position.y + mine.bobAxis.y * bob, mine.position.z + mine.bobAxis.z * bob);
         state.score += config.scorePerMine;
         state.flags.minesDestroyed++;
         break; // laser spent; move to next laser
@@ -191,8 +210,10 @@ export function checkLaserMineCollisions(state: SimState, config: SimConfig): vo
 }
 
 // Ship sphere vs mine sphere at the bobbed center: first hit per
-// step only. Decrements hull, deactivates the mine, respawns the
-// ship (velocity zeroed, orientation identity). hull <= 0 -> gameOver.
+// step only. Decrements hull, deactivates the mine, and enters the
+// death sequence: the ship stays at the impact point (velocity
+// zeroed) until deathTimer expires in stepSim, then respawns.
+// hull <= 0 -> gameOver once the death sequence completes.
 export function checkShipMineCollisions(state: SimState, config: SimConfig): void {
   const shipRadius = config.arena.shipRadius;
   for (let mi = 0; mi < state.mines.length; mi++) {
@@ -205,11 +226,15 @@ export function checkShipMineCollisions(state: SimState, config: SimConfig): voi
     const r = shipRadius + mine.radius * MINE_HIT_RADIUS_SCALE;
     if (dx * dx + dy * dy + dz * dz < r * r) {
       mine.active = false;
+      recordExplosion(state, 'ship', state.ship.position.x, state.ship.position.y, state.ship.position.z);
       state.hull -= 1;
-      respawnShip(state.ship, config);
+      state.ship.velocity.x = 0;
+      state.ship.velocity.y = 0;
+      state.ship.velocity.z = 0;
+      state.dying = true;
+      state.deathTimer = config.deathDelay;
       state.flags.shipHitMine = true;
-      if (state.hull <= 0) state.gameOver = true;
-      break; // only first hit per step; respawn clears overlap
+      break; // only first hit per step
     }
   }
 }

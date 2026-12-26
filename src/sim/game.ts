@@ -27,15 +27,35 @@ export interface StepFlags {
   waveCleared: boolean;
 }
 
+// One-shot render cue recorded by collisions and consumed by the
+// particle renderer (first inactive slot; overwrites slot 0 when full).
+// `position` is the pre-respawn ship position for 'ship' events.
+export interface ExplosionEvent {
+  active: boolean;
+  kind: 'mine' | 'ship';
+  position: Vec3;
+}
+
+export function createExplosions(poolSize: number): ExplosionEvent[] {
+  const explosions: ExplosionEvent[] = [];
+  for (let i = 0; i < poolSize; i++) {
+    explosions.push({ active: false, kind: 'mine', position: { x: 0, y: 0, z: 0 } });
+  }
+  return explosions;
+}
+
 export interface SimState {
   ship: ShipState;
   lasers: Laser[];
   mines: Mine[];
+  explosions: ExplosionEvent[];
   faces: WallFaceState[];
   score: number;
   wave: number;
   hull: number;
   gameOver: boolean;
+  dying: boolean; // ship destroyed; held at the impact point until deathTimer expires
+  deathTimer: number;
   time: number;
   flags: StepFlags;
   scratch: SimScratch;
@@ -53,11 +73,14 @@ export function createSimState(config: SimConfig): SimState {
     },
     lasers: createLasers(config.laserPoolSize),
     mines: createMines(config.minePoolSize),
+    explosions: createExplosions(config.explosionPoolSize),
     faces: createWallFaces(),
     score: 0,
     wave: 0,
     hull: config.startHull,
     gameOver: false,
+    dying: false,
+    deathTimer: 0,
     time: 0,
     flags: { shipHitMine: false, minesDestroyed: 0, waveCleared: false },
     scratch: {
@@ -89,10 +112,16 @@ export function resetSim(state: SimState, config: SimConfig): void {
       mine.velocity.z = 0;
     }
   }
+  for (let i = 0; i < state.explosions.length; i++) {
+    const explosion = state.explosions[i];
+    if (explosion) explosion.active = false;
+  }
   state.score = 0;
   state.wave = 1;
   state.hull = config.startHull;
   state.gameOver = false;
+  state.dying = false;
+  state.deathTimer = 0;
   state.time = 0;
   state.flags.shipHitMine = false;
   state.flags.minesDestroyed = 0;
@@ -114,6 +143,24 @@ export function stepSim(state: SimState, input: InputState, dt: number, config: 
   state.flags.shipHitMine = false;
   state.flags.minesDestroyed = 0;
   state.flags.waveCleared = false;
+
+  // Death sequence: hold the ship at the impact point (camera stays
+  // focused on the explosion) until deathTimer expires, then respawn.
+  // Mines keep drifting; ship/laser input and collisions are suspended.
+  if (state.dying) {
+    state.deathTimer -= dt;
+    updateMines(state, dt, config);
+    if (state.deathTimer <= 0) {
+      respawnShip(state.ship, config);
+      state.dying = false;
+      state.deathTimer = 0;
+      if (state.hull <= 0) state.gameOver = true;
+    }
+    state.time += dt;
+    input.mouseDX = 0;
+    input.mouseDY = 0;
+    return;
+  }
 
   if (state.gameOver) return;
 

@@ -76,7 +76,7 @@ export function createHud(config: SimConfig): Hud {
   return {
     sync(state: SimState, input: InputState, camera: THREE.PerspectiveCamera): void {
       if (crosshair) {
-        const visible = input.locked && placeCrosshair(state, camera);
+        const visible = input.locked && !state.dying && placeCrosshair(state, camera);
         crosshair.classList.toggle('hidden', !visible);
       }
       if (pauseOverlay) pauseOverlay.classList.toggle('hidden', input.locked || state.gameOver);

@@ -52,3 +52,7 @@ point with zero velocity; hull 0 is game over — press Enter to restart. Cleari
 all mines advances to the next wave. The HUD shows score, wave, and hull.
 The crosshair is projected onto the first point the laser line will hit
 (a mine or a wall), so it marks where shots land rather than screen center.
+A faint 3D sightline shows the laser path and highlights a targeted mine.
+Destroyed mines burst into particles; a ship hit triggers a large
+explosion at the impact point, the camera holds on it for 1.5 s, and
+only then does the ship respawn.
