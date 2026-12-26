@@ -94,7 +94,7 @@ function dorsalFinGeometry(): THREE.BufferGeometry {
 }
 
 export interface ShipRenderer {
-  sync: (position: THREE.Vector3, orientation: THREE.Quaternion, input?: InputState) => void;
+  sync: (position: THREE.Vector3, orientation: THREE.Quaternion, input?: InputState, visible?: boolean) => void;
 }
 
 export function createShipRenderer(scene: THREE.Scene): ShipRenderer {
@@ -201,7 +201,8 @@ export function createShipRenderer(scene: THREE.Scene): ShipRenderer {
   scene.add(group);
 
   return {
-    sync(position: THREE.Vector3, orientation: THREE.Quaternion, input?: InputState): void {
+    sync(position: THREE.Vector3, orientation: THREE.Quaternion, input?: InputState, visible = true): void {
+      group.visible = visible;
       group.position.copy(position);
       group.quaternion.copy(orientation);
 

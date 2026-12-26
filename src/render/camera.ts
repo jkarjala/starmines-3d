@@ -26,6 +26,14 @@ export function createChaseCamera(camera: THREE.PerspectiveCamera): ChaseCamera 
       }
       lookTarget.copy(position);
       lookTarget.addScaledVector(forward, 10);
+      // Roll with the ship: Object3D.lookAt takes its up from camera.up
+      // (it has no up parameter), so set it to the ship's local up first.
+      // The camera's right axis then stays parallel to the ship's right
+      // axis (the wing span), keeping the wings horizontal on screen at
+      // any roll. The camera offset lies in the ship's forward/up plane,
+      // so orthogonalizing `up` against the view direction in lookAt
+      // leaves the right axis unchanged.
+      camera.up.copy(up);
       camera.lookAt(lookTarget);
     },
   };

@@ -144,7 +144,7 @@ describe('stepSim', () => {
     expect(state.score).toBe(100);
   });
 
-  it('ship-mine hit via stepSim costs hull and respawns', () => {
+  it('ship-mine hit via stepSim costs hull and enters death sequence', () => {
     const state = createSimState(DEFAULT_CONFIG);
     resetSim(state, DEFAULT_CONFIG);
     const mine = state.mines[0];
@@ -155,6 +155,53 @@ describe('stepSim', () => {
     expect(state.hull).toBe(2);
     expect(state.flags.shipHitMine).toBe(true);
     expect(mine.active).toBe(false);
+    expect(state.dying).toBe(true);
+    expect(state.ship.position).toEqual({ x: 0, y: 0, z: 28 });
+  });
+
+  it('death sequence holds the ship, then respawns after deathDelay', () => {
+    const state = createSimState(DEFAULT_CONFIG);
+    resetSim(state, DEFAULT_CONFIG);
+    state.ship.position = { x: 20, y: 0, z: 0 };
+    const mine = state.mines[0];
+    if (!mine) return;
+    mine.position = { x: 20.5, y: 0, z: 0 };
+    mine.velocity = { x: 0, y: 0, z: 0 };
+    stepSim(state, createInputState(), dt, DEFAULT_CONFIG);
+    expect(state.dying).toBe(true);
+    expect(state.ship.position).toEqual({ x: 20, y: 0, z: 0 });
+    // Still dying (and held) one step before the delay elapses.
+    for (let i = 0; i < Math.floor(DEFAULT_CONFIG.deathDelay / dt) - 1; i++) {
+      stepSim(state, createInputState(), dt, DEFAULT_CONFIG);
+    }
+    expect(state.dying).toBe(true);
+    expect(state.ship.position).toEqual({ x: 20, y: 0, z: 0 });
+    // Run out the timer (floating-point accumulation may need one extra step).
+    for (let guard = 0; state.dying && guard < 200; guard++) {
+      stepSim(state, createInputState(), dt, DEFAULT_CONFIG);
+    }
+    expect(state.dying).toBe(false);
+    expect(state.ship.position).toEqual({ x: 0, y: 0, z: 28 });
+    expect(state.ship.velocity).toEqual({ x: 0, y: 0, z: 0 });
+    expect(state.gameOver).toBe(false);
+  });
+
+  it('death sequence with hull 0 ends in gameOver after respawn', () => {
+    const state = createSimState(DEFAULT_CONFIG);
+    resetSim(state, DEFAULT_CONFIG);
+    state.hull = 1;
+    const mine = state.mines[0];
+    if (!mine) return;
+    mine.position = { x: 0, y: 0, z: 28 };
+    mine.velocity = { x: 0, y: 0, z: 0 };
+    stepSim(state, createInputState(), dt, DEFAULT_CONFIG);
+    expect(state.dying).toBe(true);
+    expect(state.gameOver).toBe(false);
+    for (let guard = 0; state.dying && guard < 200; guard++) {
+      stepSim(state, createInputState(), dt, DEFAULT_CONFIG);
+    }
+    expect(state.dying).toBe(false);
+    expect(state.gameOver).toBe(true);
   });
 
   it('stepSim is a no-op (except flag clear) when gameOver', () => {

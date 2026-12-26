@@ -129,6 +129,26 @@ describe('checkLaserMineCollisions', () => {
     expect(state.flags.minesDestroyed).toBe(1);
   });
 
+  it('records a mine explosion at the bobbed center', () => {
+    const state = createSimState(DEFAULT_CONFIG);
+    const mine = state.mines[0];
+    const laser = state.lasers[0];
+    if (!mine || !laser) return;
+    mine.active = true;
+    mine.radius = DEFAULT_CONFIG.mineRadius;
+    mine.position = { x: 10, y: 0, z: 0 };
+    mine.bobAxis = { x: 1, y: 0, z: 0 };
+    mine.bobPhase = Math.PI / 2; // effective center x = 10.6
+    laser.active = true;
+    laser.position = { x: 10.6, y: 0, z: 0 };
+    laser.life = 1;
+    checkLaserMineCollisions(state, DEFAULT_CONFIG);
+    const events = state.explosions.filter((e) => e.active);
+    expect(events).toHaveLength(1);
+    expect(events[0]?.kind).toBe('mine');
+    expect(events[0]?.position).toEqual({ x: 10.6, y: 0, z: 0 });
+  });
+
   it('miss leaves both active', () => {
     const state = createSimState(DEFAULT_CONFIG);
     const mine = state.mines[0];
@@ -202,7 +222,7 @@ describe('checkLaserMineCollisions', () => {
 });
 
 describe('checkShipMineCollisions', () => {
-  it('hit decrements hull, deactivates mine, respawns ship', () => {
+  it('hit decrements hull, deactivates mine, enters death sequence at impact point', () => {
     const state = createSimState(DEFAULT_CONFIG);
     const mine = state.mines[0];
     if (!mine) return;
@@ -214,14 +234,31 @@ describe('checkShipMineCollisions', () => {
     checkShipMineCollisions(state, DEFAULT_CONFIG);
     expect(state.hull).toBe(2);
     expect(mine.active).toBe(false);
-    expect(state.ship.position).toEqual({ x: 0, y: 0, z: 28 });
+    // Held at the impact point until stepSim respawns after deathDelay.
+    expect(state.ship.position).toEqual({ x: 20, y: 0, z: 0 });
     expect(state.ship.velocity).toEqual({ x: 0, y: 0, z: 0 });
-    expect(state.ship.orientation).toEqual({ x: 0, y: 0, z: 0, w: 1 });
+    expect(state.dying).toBe(true);
+    expect(state.deathTimer).toBe(DEFAULT_CONFIG.deathDelay);
     expect(state.flags.shipHitMine).toBe(true);
     expect(state.gameOver).toBe(false);
   });
 
-  it('hull 0 -> gameOver', () => {
+  it('records a ship explosion at the pre-respawn position', () => {
+    const state = createSimState(DEFAULT_CONFIG);
+    const mine = state.mines[0];
+    if (!mine) return;
+    state.ship.position = { x: 20, y: 0, z: 0 };
+    mine.active = true;
+    mine.radius = DEFAULT_CONFIG.mineRadius;
+    mine.position = { x: 20.5, y: 0, z: 0 };
+    checkShipMineCollisions(state, DEFAULT_CONFIG);
+    const events = state.explosions.filter((e) => e.active);
+    expect(events).toHaveLength(1);
+    expect(events[0]?.kind).toBe('ship');
+    expect(events[0]?.position).toEqual({ x: 20, y: 0, z: 0 });
+  });
+
+  it('hull 0 enters death sequence; gameOver only after respawn', () => {
     const state = createSimState(DEFAULT_CONFIG);
     state.hull = 1;
     const mine = state.mines[0];
@@ -231,7 +268,8 @@ describe('checkShipMineCollisions', () => {
     mine.position = { x: 0, y: 0, z: 28 };
     checkShipMineCollisions(state, DEFAULT_CONFIG);
     expect(state.hull).toBe(0);
-    expect(state.gameOver).toBe(true);
+    expect(state.dying).toBe(true);
+    expect(state.gameOver).toBe(false);
   });
 
   it('only first hit per step', () => {

@@ -13,7 +13,7 @@ export interface Sightline {
 
 // Permanent faint 3D sightline along the laser path: a line from the
 // ship nose along forward to the first hit (arena or mine), using the
-// latest sim pose so it matches the shots and the projected crosshair.
+// latest sim pose so it matches the shots.
 // When the line hits a mine, the line brightens in mine red and a
 // wireframe sphere at the mine's bobbed center (hit radius) highlights
 // the target. Visible whenever pointer-locked, firing or not.
@@ -55,7 +55,7 @@ export function createSightline(scene: THREE.Scene, config: SimConfig): Sightlin
 
   return {
     sync(state: SimState, input: InputState): void {
-      if (!input.locked) {
+      if (!input.locked || state.dying) {
         line.visible = false;
         highlight.visible = false;
         return;

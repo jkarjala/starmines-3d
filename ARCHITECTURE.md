@@ -52,17 +52,28 @@ impact flash is grid-only and outer wall planes stay black (only the grid
 lines brighten). Core faces keep plane `emissiveIntensity` from proximity + flash.
 Pooled ship/laser/mine meshes (mines: spiky wireframe icosahedra, slow
 tumble from `state.time`). Chase camera 7 u back / 3.2 u up,
-smooth-damped `1 - exp(-8·dt)`. DOM HUD (crosshair, score, wave, hull,
+smooth-damped `1 - exp(-8·dt)`. The camera rolls with the ship:
+`camera.up` is set to the ship's local up before `lookAt` (Three's
+`lookAt` reads `camera.up`, it takes no up parameter), so the camera's
+right axis stays parallel to the ship's right axis and the wings remain
+horizontal on screen at any roll. DOM HUD (score, wave, hull,
 pause/game-over overlays); score/wave/hull text updates only on change.
-The crosshair is projected, not fixed at screen center:
-`src/render/aim.ts` raycasts the laser line (nose + forward, using the
-latest sim pose — lasers spawn from `state.ship`, and the interpolated
-render pose lags by up to one tick) against the arena and bobbed
-mines, and `src/render/hud.ts` projects the first hit point to screen
-pixels. A permanent faint 3D sightline (`src/render/sightline.ts`)
-draws the same laser line from nose to first hit whenever pointer-locked;
+There is no DOM crosshair. A permanent faint 3D sightline
+(`src/render/sightline.ts`) draws the laser line (nose + forward, using
+the latest sim pose — lasers spawn from `state.ship`, and the
+interpolated render pose lags by up to one tick) from nose to first hit
+against the arena and bobbed mines whenever pointer-locked;
 when the line hits a mine it brightens in mine red and a wireframe
 sphere at the mine's bobbed center (hit radius) highlights the target.
+Collisions record one-shot explosion events (`state.explosions`, pool of
+8) consumed by `src/render/particles.ts`: a pooled additive `THREE.Points`
+burst (28 particles for a mine, 90 for a ship hit at the pre-respawn
+position), fading with life and damped by drag. A ship hit enters a
+death sequence (`state.dying`, `deathDelay` = 1.5 s, matching the ship
+burst's max life): the ship is held at the impact point with velocity
+zeroed and hidden, the chase camera stays focused on the explosion,
+and `stepSim` respawns only when the timer expires (hull 0 then sets
+`gameOver`).
 `Enter` in `main.ts` calls `resetSim` when `gameOver`; clicking re-locks
 the pointer.
 
