@@ -163,8 +163,9 @@ export function updateMines(state: SimState, dt: number, config: SimConfig): voi
 }
 
 // Record a one-shot explosion cue for the render layer. First inactive
-// slot wins; overwrites slot 0 when the pool is full.
-function recordExplosion(state: SimState, kind: 'mine' | 'ship', x: number, y: number, z: number): void {
+// slot wins; overwrites slot 0 when the pool is full. `velocity` must be
+// captured before the source is deactivated / its velocity zeroed.
+function recordExplosion(state: SimState, kind: 'mine' | 'ship', x: number, y: number, z: number, velocity: Vec3): void {
   let slot = state.explosions[0];
   for (let i = 0; i < state.explosions.length; i++) {
     const candidate = state.explosions[i];
@@ -179,6 +180,9 @@ function recordExplosion(state: SimState, kind: 'mine' | 'ship', x: number, y: n
   slot.position.x = x;
   slot.position.y = y;
   slot.position.z = z;
+  slot.velocity.x = velocity.x;
+  slot.velocity.y = velocity.y;
+  slot.velocity.z = velocity.z;
 }
 
 // Laser (point) vs mine sphere at the bobbed center: distSq <
@@ -200,7 +204,7 @@ export function checkLaserMineCollisions(state: SimState, config: SimConfig): vo
         laser.active = false;
         laser.life = 0;
         mine.active = false;
-        recordExplosion(state, 'mine', mine.position.x + mine.bobAxis.x * bob, mine.position.y + mine.bobAxis.y * bob, mine.position.z + mine.bobAxis.z * bob);
+        recordExplosion(state, 'mine', mine.position.x + mine.bobAxis.x * bob, mine.position.y + mine.bobAxis.y * bob, mine.position.z + mine.bobAxis.z * bob, mine.velocity);
         state.score += config.scorePerMine;
         state.flags.minesDestroyed++;
         break; // laser spent; move to next laser
@@ -226,7 +230,8 @@ export function checkShipMineCollisions(state: SimState, config: SimConfig): voi
     const r = shipRadius + mine.radius * MINE_HIT_RADIUS_SCALE;
     if (dx * dx + dy * dy + dz * dz < r * r) {
       mine.active = false;
-      recordExplosion(state, 'ship', state.ship.position.x, state.ship.position.y, state.ship.position.z);
+      // Before the velocity is zeroed below, so the burst inherits it.
+      recordExplosion(state, 'ship', state.ship.position.x, state.ship.position.y, state.ship.position.z, state.ship.velocity);
       state.hull -= 1;
       state.ship.velocity.x = 0;
       state.ship.velocity.y = 0;

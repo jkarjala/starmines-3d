@@ -149,6 +149,24 @@ describe('checkLaserMineCollisions', () => {
     expect(events[0]?.position).toEqual({ x: 10.6, y: 0, z: 0 });
   });
 
+  it('records the mine velocity on its explosion', () => {
+    const state = createSimState(DEFAULT_CONFIG);
+    const mine = state.mines[0];
+    const laser = state.lasers[0];
+    if (!mine || !laser) return;
+    mine.active = true;
+    mine.radius = DEFAULT_CONFIG.mineRadius;
+    mine.position = { x: 10, y: 0, z: 0 };
+    mine.velocity = { x: 1, y: -2, z: 3 };
+    laser.active = true;
+    laser.position = { x: 10, y: 0, z: 0 };
+    laser.life = 1;
+    checkLaserMineCollisions(state, DEFAULT_CONFIG);
+    const events = state.explosions.filter((e) => e.active);
+    expect(events).toHaveLength(1);
+    expect(events[0]?.velocity).toEqual({ x: 1, y: -2, z: 3 });
+  });
+
   it('miss leaves both active', () => {
     const state = createSimState(DEFAULT_CONFIG);
     const mine = state.mines[0];
@@ -256,6 +274,22 @@ describe('checkShipMineCollisions', () => {
     expect(events).toHaveLength(1);
     expect(events[0]?.kind).toBe('ship');
     expect(events[0]?.position).toEqual({ x: 20, y: 0, z: 0 });
+  });
+
+  it('records the ship velocity before it is zeroed on its explosion', () => {
+    const state = createSimState(DEFAULT_CONFIG);
+    const mine = state.mines[0];
+    if (!mine) return;
+    state.ship.position = { x: 20, y: 0, z: 0 };
+    state.ship.velocity = { x: 5, y: -3, z: 2 };
+    mine.active = true;
+    mine.radius = DEFAULT_CONFIG.mineRadius;
+    mine.position = { x: 20.5, y: 0, z: 0 };
+    checkShipMineCollisions(state, DEFAULT_CONFIG);
+    expect(state.ship.velocity).toEqual({ x: 0, y: 0, z: 0 });
+    const events = state.explosions.filter((e) => e.active);
+    expect(events).toHaveLength(1);
+    expect(events[0]?.velocity).toEqual({ x: 5, y: -3, z: 2 });
   });
 
   it('hull 0 enters death sequence; gameOver only after respawn', () => {

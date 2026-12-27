@@ -30,7 +30,7 @@ const mineRenderer = createMineRenderer(scene, config.minePoolSize, config.mineR
 const chaseCamera = createChaseCamera(camera);
 const hud = createHud();
 const sightline = createSightline(scene, config);
-const particleRenderer = createParticleRenderer(scene);
+const particleRenderer = createParticleRenderer(scene, camera);
 
 const pointerLockInput = new PointerLockInput();
 pointerLockInput.attach(renderer.domElement, input);

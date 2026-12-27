@@ -66,9 +66,13 @@ against the arena and bobbed mines whenever pointer-locked;
 when the line hits a mine it brightens in mine red and a wireframe
 sphere at the mine's bobbed center (hit radius) highlights the target.
 Collisions record one-shot explosion events (`state.explosions`, pool of
-8) consumed by `src/render/particles.ts`: a pooled additive `THREE.Points`
-burst (28 particles for a mine, 90 for a ship hit at the pre-respawn
-position), fading with life and damped by drag. A ship hit enters a
+8) consumed by `src/render/particles.ts`: a pooled additive burst of
+camera-facing spinning triangles (28 particles for a mine, 90 for a ship
+hit at the pre-respawn position), cooling from white through yellow and
+orange to red as they shrink with life, damped by drag. Each event
+carries the exploding object's velocity at the hit (mine drift, or ship
+velocity before it is zeroed), which is added to every particle's
+initial burst velocity. A ship hit enters a
 death sequence (`state.dying`, `deathDelay` = 1.5 s, matching the ship
 burst's max life): the ship is held at the impact point with velocity
 zeroed and hidden, the chase camera stays focused on the explosion,

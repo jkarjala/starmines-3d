@@ -30,16 +30,20 @@ export interface StepFlags {
 // One-shot render cue recorded by collisions and consumed by the
 // particle renderer (first inactive slot; overwrites slot 0 when full).
 // `position` is the pre-respawn ship position for 'ship' events.
+// `velocity` is the exploding object's velocity at the moment of the
+// hit (mine drift for 'mine', ship velocity before it is zeroed for
+// 'ship'), so particles inherit the source's motion.
 export interface ExplosionEvent {
   active: boolean;
   kind: 'mine' | 'ship';
   position: Vec3;
+  velocity: Vec3;
 }
 
 export function createExplosions(poolSize: number): ExplosionEvent[] {
   const explosions: ExplosionEvent[] = [];
   for (let i = 0; i < poolSize; i++) {
-    explosions.push({ active: false, kind: 'mine', position: { x: 0, y: 0, z: 0 } });
+    explosions.push({ active: false, kind: 'mine', position: { x: 0, y: 0, z: 0 }, velocity: { x: 0, y: 0, z: 0 } });
   }
   return explosions;
 }

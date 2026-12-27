@@ -8,37 +8,48 @@ export interface ParticleRenderer {
 const MINE_BURST = 28;
 const SHIP_BURST = 90;
 const DRAG = 1.2; // exponential velocity damping (1/s)
+const TWO_PI = Math.PI * 2;
 
-// Fire palette: white-hot core, yellow, orange, red.
-const PALETTE: readonly (readonly [number, number, number])[] = [
-  [1.0, 0.95, 0.85],
-  [1.0, 0.8, 0.3],
-  [1.0, 0.45, 0.1],
-  [0.9, 0.15, 0.1],
+// Cooling gradient by age fraction (0 = spawn, 1 = death): white-hot,
+// then yellow, orange, red, cooling to near-black so the burst fades
+// out instead of popping off at full red.
+const FIRE_STOPS: readonly (readonly [number, number, number])[] = [
+  [1.0, 1.0, 1.0], // white
+  [1.0, 0.85, 0.2], // yellow
+  [1.0, 0.45, 0.1], // orange
+  [0.9, 0.15, 0.1], // red
+  [0.3, 0.02, 0.01], // cooled dark red
 ];
 
-// Pooled additive point particles. Consumes one-shot explosion events
+// Pooled additive triangle particles. Consumes one-shot explosion events
 // from the sim (state.explosions) and spawns a burst per event: small
-// for mines, large for ship hits. No allocations in sync.
-export function createParticleRenderer(scene: THREE.Scene, maxParticles = 512): ParticleRenderer {
-  const positions = new Float32Array(maxParticles * 3);
-  const colors = new Float32Array(maxParticles * 3);
+// for mines, large for ship hits. Each particle is a camera-facing
+// triangle that spins in the screen plane, starts white and cools
+// through yellow/orange to red (shrinking with life), and inherits the
+// exploding object's velocity from the event. No allocations in sync.
+export function createParticleRenderer(
+  scene: THREE.Scene,
+  camera: THREE.Camera,
+  maxParticles = 512,
+): ParticleRenderer {
+  // 3 vertices per particle.
+  const positions = new Float32Array(maxParticles * 9);
+  const colors = new Float32Array(maxParticles * 9);
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   geometry.setDrawRange(0, 0);
-  const material = new THREE.PointsMaterial({
-    size: 0.4,
+  const material = new THREE.MeshBasicMaterial({
     vertexColors: true,
     transparent: true,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
-    sizeAttenuation: true,
+    side: THREE.DoubleSide,
   });
-  const points = new THREE.Points(geometry, material);
-  points.frustumCulled = false;
-  points.renderOrder = 9;
-  scene.add(points);
+  const mesh = new THREE.Mesh(geometry, material);
+  mesh.frustumCulled = false;
+  mesh.renderOrder = 9;
+  scene.add(mesh);
 
   // Preallocated particle pool (parallel arrays).
   const px = new Float32Array(maxParticles);
@@ -49,15 +60,18 @@ export function createParticleRenderer(scene: THREE.Scene, maxParticles = 512): 
   const vz = new Float32Array(maxParticles);
   const life = new Float32Array(maxParticles);
   const maxLife = new Float32Array(maxParticles);
-  const baseR = new Float32Array(maxParticles);
-  const baseG = new Float32Array(maxParticles);
-  const baseB = new Float32Array(maxParticles);
+  const triSize = new Float32Array(maxParticles);
+  const spin = new Float32Array(maxParticles);
+  const spinVel = new Float32Array(maxParticles);
   const active = new Uint8Array(maxParticles);
 
   function spawnBurst(
     x: number,
     y: number,
     z: number,
+    baseVx: number,
+    baseVy: number,
+    baseVz: number,
     count: number,
     speedMin: number,
     speedMax: number,
@@ -83,15 +97,16 @@ export function createParticleRenderer(scene: THREE.Scene, maxParticles = 512): 
       px[i] = x;
       py[i] = y;
       pz[i] = z;
-      vx[i] = (dx / len) * speed;
-      vy[i] = (dy / len) * speed;
-      vz[i] = (dz / len) * speed;
+      // Random burst direction/speed plus the exploding object's
+      // velocity, so the debris drifts with the source.
+      vx[i] = (dx / len) * speed + baseVx;
+      vy[i] = (dy / len) * speed + baseVy;
+      vz[i] = (dz / len) * speed + baseVz;
       maxLife[i] = lifeMin + Math.random() * (lifeMax - lifeMin);
       life[i] = maxLife[i];
-      const c = PALETTE[Math.floor(Math.random() * PALETTE.length)] ?? PALETTE[2];
-      baseR[i] = c[0];
-      baseG[i] = c[1];
-      baseB[i] = c[2];
+      triSize[i] = 0.25 + Math.random() * 0.3;
+      spin[i] = Math.random() * TWO_PI;
+      spinVel[i] = (Math.random() * 2 - 1) * 6;
       spawned++;
     }
   }
@@ -103,14 +118,26 @@ export function createParticleRenderer(scene: THREE.Scene, maxParticles = 512): 
         if (!event || !event.active) continue;
         event.active = false; // consume
         if (event.kind === 'ship') {
-          spawnBurst(event.position.x, event.position.y, event.position.z, SHIP_BURST, 8, 24, 0.8, 1.5);
+          spawnBurst(event.position.x, event.position.y, event.position.z, event.velocity.x, event.velocity.y, event.velocity.z, SHIP_BURST, 8, 24, 0.8, 1.5);
         } else {
-          spawnBurst(event.position.x, event.position.y, event.position.z, MINE_BURST, 5, 13, 0.45, 0.9);
+          spawnBurst(event.position.x, event.position.y, event.position.z, event.velocity.x, event.velocity.y, event.velocity.z, MINE_BURST, 5, 13, 0.45, 0.9);
         }
       }
 
+      // Camera right/up from the updated world matrix, so each triangle
+      // billboards to face the viewer. chaseCamera.update() only sets
+      // position/quaternion, so refresh the matrix here.
+      camera.updateMatrixWorld();
+      const e = camera.matrixWorld.elements;
+      const rx = e[0];
+      const ry = e[1];
+      const rz = e[2];
+      const ux = e[4];
+      const uy = e[5];
+      const uz = e[6];
+
       const drag = Math.exp(-DRAG * frameDt);
-      let write = 0;
+      let write = 0; // vertex index
       for (let i = 0; i < maxParticles; i++) {
         if (!active[i]) continue;
         life[i] -= frameDt;
@@ -124,14 +151,31 @@ export function createParticleRenderer(scene: THREE.Scene, maxParticles = 512): 
         px[i] += vx[i] * frameDt;
         py[i] += vy[i] * frameDt;
         pz[i] += vz[i] * frameDt;
+        spin[i] += spinVel[i] * frameDt;
         const fade = life[i] / maxLife[i];
-        positions[write * 3] = px[i];
-        positions[write * 3 + 1] = py[i];
-        positions[write * 3 + 2] = pz[i];
-        colors[write * 3] = baseR[i] * fade;
-        colors[write * 3 + 1] = baseG[i] * fade;
-        colors[write * 3 + 2] = baseB[i] * fade;
-        write++;
+        const radius = triSize[i] * (0.3 + 0.7 * fade);
+        // Interpolate the cooling gradient by age (1 - fade): white at
+        // spawn, through yellow and orange, to red as life runs out.
+        const scaled = (1 - fade) * (FIRE_STOPS.length - 1);
+        const stopIndex = Math.min(Math.floor(scaled), FIRE_STOPS.length - 2);
+        const frac = scaled - stopIndex;
+        const from = FIRE_STOPS[stopIndex] ?? FIRE_STOPS[0];
+        const to = FIRE_STOPS[stopIndex + 1] ?? from;
+        const cr = from[0] + (to[0] - from[0]) * frac;
+        const cg = from[1] + (to[1] - from[1]) * frac;
+        const cb = from[2] + (to[2] - from[2]) * frac;
+        for (let k = 0; k < 3; k++) {
+          const angle = spin[i] + (k * TWO_PI) / 3;
+          const cos = Math.cos(angle) * radius;
+          const sin = Math.sin(angle) * radius;
+          positions[write * 3] = px[i] + rx * cos + ux * sin;
+          positions[write * 3 + 1] = py[i] + ry * cos + uy * sin;
+          positions[write * 3 + 2] = pz[i] + rz * cos + uz * sin;
+          colors[write * 3] = cr;
+          colors[write * 3 + 1] = cg;
+          colors[write * 3 + 2] = cb;
+          write++;
+        }
       }
       geometry.setDrawRange(0, write);
       const posAttr = geometry.attributes.position;
