@@ -30,6 +30,16 @@ npm test
 npm run typecheck
 ```
 
+## Deployment (GitLab Pages)
+
+`.gitlab-ci.yml` runs on every push / merge request: `test` (typecheck +
+`npm test`) gates `build` (`npm run build` → `dist/`), and a successful
+build on the default branch is published by the `pages` job, which copies
+`dist/` to `public/` (the directory GitLab Pages serves). The published
+site is available at `https://<group>.gitlab.io/<project>/` once the
+pipeline succeeds. Vite is configured with `base: './'` so asset URLs stay
+relative and resolve under that subpath.
+
 ## Controls (Milestones 1–2)
 
 | Input      | Action                        |
