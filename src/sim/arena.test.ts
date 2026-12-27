@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { WallFaceId, collideArenaSphere, computeProximity, createWallFaces, laserHitsArena } from './arena';
+import { WallFaceId, collideArenaSphere, computeProximity, createWallFaces, laserHitsArena, recordLaserImpact, rippleIntensity } from './arena';
 import { DEFAULT_CONFIG } from './config';
 import { createVec3 } from './vec3';
 
@@ -26,6 +26,7 @@ describe('collideArenaSphere outer', () => {
       expect(s.position[c.axis]).toBeCloseTo(c.sign * (40 - r));
       expect(s.velocity[c.axis]).toBeCloseTo(-c.sign * 10);
       expect(s.faces[c.face]?.flash).toBe(1);
+      expect(s.faces[c.face]?.flashAge).toBe(0);
       for (const f of s.faces) if (f.id !== c.face) expect(f.flash).toBe(0);
     });
   }
@@ -68,6 +69,7 @@ describe('collideArenaSphere core', () => {
       }
       expect(s.velocity[c.axis]).toBeCloseTo(c.sign * 10);
       expect(s.faces[c.face]?.flash).toBe(1);
+      expect(s.faces[c.face]?.flashAge).toBe(0);
       for (const f of s.faces) if (f.id !== c.face) expect(f.flash).toBe(0);
     });
   }
@@ -117,6 +119,158 @@ describe('computeProximity', () => {
     computeProximity(createVec3(-17.2, 0, 0), r, arena, faces);
     expect(faces[WallFaceId.CoreNegX]?.proximity).toBeCloseTo(0.5);
     expect(faces[WallFaceId.CorePosX]?.proximity).toBe(0);
+  });
+});
+
+describe('rippleIntensity', () => {
+  // speed 10, width 2, maxRadius 10, fadeRate 2: front radius r = age * 10,
+  // front peak is exp(-fadeRate * age) on the front (distance == r).
+  it('front peak fades with age (1 at age 0, exp(-fadeRate * age) on the front)', () => {
+    expect(rippleIntensity(0, 0, 10, 2, 10, 2)).toBe(1);
+    expect(rippleIntensity(5, 0.5, 10, 2, 10, 2)).toBeCloseTo(Math.exp(-1));
+    expect(rippleIntensity(10, 1, 10, 2, 10, 2)).toBeCloseTo(Math.exp(-2));
+  });
+
+  it('Gaussian falloff away from the front, scaled by the fade envelope', () => {
+    // One width either side of the front (r = 5): exp(-0.5) * exp(-1).
+    expect(rippleIntensity(7, 0.5, 10, 2, 10, 2)).toBeCloseTo(Math.exp(-1.5));
+    expect(rippleIntensity(3, 0.5, 10, 2, 10, 2)).toBeCloseTo(Math.exp(-1.5));
+    // Two widths ahead: exp(-2) * exp(-1).
+    expect(rippleIntensity(9, 0.5, 10, 2, 10, 2)).toBeCloseTo(Math.exp(-3));
+  });
+
+  it('trail behind the front is below the front peak and decreases with age', () => {
+    // At the centre the front Gaussian is negligible, so the trail
+    // dominates: 0.4 * (1 - 0/r) * exp(-2.5 * age).
+    const young = rippleIntensity(0, 0.5, 10, 2, 10, 2);
+    const old = rippleIntensity(0, 1, 10, 2, 10, 2);
+    expect(young).toBeCloseTo(0.4 * Math.exp(-2.5 * 0.5));
+    expect(old).toBeCloseTo(0.4 * Math.exp(-2.5));
+    expect(young).toBeLessThan(1);
+    expect(old).toBeLessThan(young);
+    // Trail is interior only: at the front itself the peak wins.
+    expect(rippleIntensity(5, 0.5, 10, 2, 10, 2)).toBeGreaterThan(young);
+  });
+
+  it('returns 0 beyond maxRadius', () => {
+    expect(rippleIntensity(11, 0.5, 10, 2, 10, 2)).toBe(0);
+    expect(rippleIntensity(10.1, 0.5, 10, 2, 10, 2)).toBe(0);
+  });
+
+  it('fades instead of vanishing once the front passes maxRadius', () => {
+    // No hard cutoff at r > maxRadius: interior vertices keep a dim
+    // trail/front tail that decreases monotonically with age.
+    expect(rippleIntensity(0, 1.1, 10, 2, 10, 2)).toBeCloseTo(0.4 * Math.exp(-2.5 * 1.1));
+    expect(rippleIntensity(5, 1.1, 10, 2, 10, 2)).toBeGreaterThan(0);
+    expect(rippleIntensity(5, 1.1, 10, 2, 10, 2)).toBeLessThan(rippleIntensity(5, 1, 10, 2, 10, 2));
+    const values = [0.5, 1, 1.5, 2].map((age) => rippleIntensity(5, age, 10, 2, 10, 2));
+    for (let i = 1; i < values.length; i++) expect(values[i]).toBeLessThan(values[i - 1]!);
+  });
+
+  it('age 0 lights only distance ~ 0', () => {
+    expect(rippleIntensity(0, 0, 10, 2, 10, 2)).toBe(1);
+    expect(rippleIntensity(10, 0, 10, 2, 10, 2)).toBeLessThan(0.001);
+    expect(rippleIntensity(5, 0, 10, 2, 10, 2)).toBeLessThan(0.1);
+  });
+
+  it('returns 0 for negative age or negative fadeRate', () => {
+    expect(rippleIntensity(0, -0.1, 10, 2, 10, 2)).toBe(0);
+    expect(rippleIntensity(0, 0, 10, 2, 10, -1)).toBe(0);
+  });
+});
+
+describe('arena config defaults', () => {
+  it('ripple fades at 2/s and the outer grid is faint', () => {
+    expect(DEFAULT_CONFIG.arena.rippleFadeRate).toBe(2);
+    expect(DEFAULT_CONFIG.arena.outerGridBaseIntensity).toBe(0.01);
+    expect(DEFAULT_CONFIG.arena.outerGridProximityIntensity).toBe(0.04);
+  });
+});
+
+describe('bounce resets flashAge', () => {
+  it('resets a previously aged flashAge to 0 on bounce', () => {
+    const s = setup({ x: 39.5, y: 0, z: 0 }, { x: 10, y: 0, z: 0 });
+    const face = s.faces[WallFaceId.OuterPosX];
+    if (face) face.flashAge = 0.3;
+    collideArenaSphere(s.position, s.velocity, r, arena, s.faces);
+    expect(face?.flash).toBe(1);
+    expect(face?.flashAge).toBe(0);
+  });
+});
+
+describe('bounce flashPoint', () => {
+  it('records the clamped position on an outer bounce', () => {
+    const s = setup({ x: 39.5, y: 3, z: -2 }, { x: 10, y: 0, z: 0 });
+    collideArenaSphere(s.position, s.velocity, r, arena, s.faces);
+    expect(s.faces[WallFaceId.OuterPosX]?.flash).toBe(1);
+    expect(s.faces[WallFaceId.OuterPosX]?.flashPoint).toEqual({ x: 40 - r, y: 3, z: -2 });
+  });
+
+  it('core corner: both faces get their own flashPoint', () => {
+    const s = setup({ x: 11.0, y: 11.0, z: 0 }, { x: -10, y: -10, z: 0 });
+    collideArenaSphere(s.position, s.velocity, r, arena, s.faces);
+    expect(s.faces[WallFaceId.CorePosX]?.flash).toBe(1);
+    expect(s.faces[WallFaceId.CorePosY]?.flash).toBe(1);
+    expect(s.faces[WallFaceId.CorePosX]?.flashPoint.x).toBeCloseTo(10 + r);
+    expect(s.faces[WallFaceId.CorePosY]?.flashPoint.y).toBeCloseTo(10 + r);
+    expect(s.faces[WallFaceId.CorePosX]?.flashPoint.z).toBe(0);
+    expect(s.faces[WallFaceId.CorePosY]?.flashPoint.z).toBe(0);
+  });
+
+  it('does not record a flashPoint when clamping without reflecting', () => {
+    const s = setup({ x: 39.5, y: 3, z: -2 }, { x: -10, y: 0, z: 0 });
+    collideArenaSphere(s.position, s.velocity, r, arena, s.faces);
+    expect(s.faces[WallFaceId.OuterPosX]?.flash).toBe(0);
+    expect(s.faces[WallFaceId.OuterPosX]?.flashPoint).toEqual({ x: 0, y: 0, z: 0 });
+  });
+});
+
+describe('recordLaserImpact', () => {
+  it('head-on hit records the exact plane, not the overshot position', () => {
+    const faces = createWallFaces();
+    recordLaserImpact(createVec3(39.9, 3, -2), createVec3(41.4, 3, -2), arena, faces);
+    expect(faces[WallFaceId.OuterPosX]?.laserFlash).toBe(1);
+    expect(faces[WallFaceId.OuterPosX]?.laserFlashPoint).toEqual({ x: 40, y: 3, z: -2 });
+    for (const f of faces) if (f.id !== WallFaceId.OuterPosX) expect(f.laserFlash).toBe(0);
+  });
+
+  it('diagonal hit records exact tangential coordinates', () => {
+    const faces = createWallFaces();
+    recordLaserImpact(createVec3(39.9, 0, 0), createVec3(41.4, 0.5, -0.25), arena, faces);
+    const point = faces[WallFaceId.OuterPosX]?.laserFlashPoint;
+    expect(point?.x).toBeCloseTo(40);
+    expect(point?.y).toBeCloseTo(0.5 * (0.1 / 1.5));
+    expect(point?.z).toBeCloseTo(-0.25 * (0.1 / 1.5));
+  });
+
+  it('corner hit sets both faces', () => {
+    const faces = createWallFaces();
+    recordLaserImpact(createVec3(39.9, 39.9, 0), createVec3(41.4, 41.4, 0), arena, faces);
+    expect(faces[WallFaceId.OuterPosX]?.laserFlash).toBe(1);
+    expect(faces[WallFaceId.OuterPosY]?.laserFlash).toBe(1);
+    expect(faces[WallFaceId.OuterPosX]?.laserFlashPoint).toEqual({ x: 40, y: 40, z: 0 });
+    expect(faces[WallFaceId.OuterPosY]?.laserFlashPoint).toEqual({ x: 40, y: 40, z: 0 });
+  });
+
+  it('ignores core-only and in-corridor segments, and stationary axes', () => {
+    const faces = createWallFaces();
+    recordLaserImpact(createVec3(0, 0, 11), createVec3(0, 0, 9.5), arena, faces);
+    recordLaserImpact(createVec3(20, 0, 20), createVec3(20, 0, 20), arena, faces);
+    recordLaserImpact(createVec3(40, 0, 0), createVec3(40, 0, 0), arena, faces);
+    expect(faces.every((f) => f.laserFlash === 0)).toBe(true);
+  });
+
+  it('does not touch bounce flash state', () => {
+    const faces = createWallFaces();
+    const face = faces[WallFaceId.OuterPosX];
+    if (face) {
+      face.flash = 0.5;
+      face.flashPoint = { x: 1, y: 2, z: 3 };
+    }
+    recordLaserImpact(createVec3(39.9, 0, 0), createVec3(41.4, 0, 0), arena, faces);
+    expect(face?.flash).toBe(0.5);
+    expect(face?.flashPoint).toEqual({ x: 1, y: 2, z: 3 });
+    expect(face?.laserFlash).toBe(1);
   });
 });
 

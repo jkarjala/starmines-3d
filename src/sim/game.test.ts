@@ -38,7 +38,9 @@ describe('stepSim', () => {
     expect(state.ship.position.x).toBeCloseTo(38.8);
     expect(state.ship.velocity.x).toBeCloseTo(-20);
     // Decay runs after collision in stepSim order.
-    expect(state.faces[WallFaceId.OuterPosX]?.flash).toBeCloseTo(Math.exp(-6 * dt));
+    expect(state.faces[WallFaceId.OuterPosX]?.flash).toBeCloseTo(Math.exp(-3 * dt));
+    // recordFlash reset flashAge to 0, then ageFlashes aged it once.
+    expect(state.faces[WallFaceId.OuterPosX]?.flashAge).toBeCloseTo(dt);
     expect(state.faces[WallFaceId.OuterPosX]?.proximity).toBe(1);
     expect(state.time).toBeCloseTo(dt);
   });
@@ -53,12 +55,30 @@ describe('stepSim', () => {
     expect(input.aimY).toBe(-0.3);
   });
 
-  it('flash decays exp(-6dt) on a step without a bounce', () => {
+  it('flash decays exp(-3dt) on a step without a bounce', () => {
     const state = createSimState(DEFAULT_CONFIG);
     state.faces[WallFaceId.OuterPosX]!.flash = 1;
     const input = createInputState();
     stepSim(state, input, dt, DEFAULT_CONFIG);
-    expect(state.faces[WallFaceId.OuterPosX]?.flash).toBeCloseTo(Math.exp(-6 * dt));
+    expect(state.faces[WallFaceId.OuterPosX]?.flash).toBeCloseTo(Math.exp(-3 * dt));
+  });
+
+  it('flashAge ages on steps without a bounce and resets on a second bounce', () => {
+    const state = createSimState(DEFAULT_CONFIG);
+    const input = createInputState();
+    input.locked = true;
+    state.ship.position = { x: 39.0, y: 0, z: 0 };
+    state.ship.velocity = { x: 20, y: 0, z: 0 };
+    stepSim(state, input, dt, DEFAULT_CONFIG);
+    expect(state.faces[WallFaceId.OuterPosX]?.flashAge).toBeCloseTo(dt);
+    // Ship now moves away (-20), so the next step ages without a bounce.
+    stepSim(state, input, dt, DEFAULT_CONFIG);
+    expect(state.faces[WallFaceId.OuterPosX]?.flashAge).toBeCloseTo(2 * dt);
+    // Force a second bounce: flashAge restarts from 0, then ages once.
+    state.ship.position = { x: 39.0, y: 0, z: 0 };
+    state.ship.velocity = { x: 20, y: 0, z: 0 };
+    stepSim(state, input, dt, DEFAULT_CONFIG);
+    expect(state.faces[WallFaceId.OuterPosX]?.flashAge).toBeCloseTo(dt);
   });
 
   it('laser fires along input.aimDir while aimX steers the ship', () => {
@@ -82,11 +102,13 @@ describe('stepSim', () => {
     input.firing = true;
     stepSim(state, input, dt, DEFAULT_CONFIG);
     state.score = 999;
+    state.faces[WallFaceId.OuterPosX]!.flashAge = 0.3;
     resetSim(state, DEFAULT_CONFIG);
     expect(state.ship.position).toEqual({ x: 0, y: 0, z: 28 });
     expect(state.lasers.every((l) => !l.active)).toBe(true);
     expect(state.score).toBe(0);
     expect(state.time).toBe(0);
+    expect(state.faces.every((f) => f.flashAge === 0)).toBe(true);
   });
 
   it('resetSim spawns wave 1 with 5 mines and full hull', () => {

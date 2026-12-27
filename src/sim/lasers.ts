@@ -1,7 +1,7 @@
 import type { SimConfig } from './config';
 import type { InputState } from './input';
 import type { SimState } from './game';
-import { laserHitsArena } from './arena';
+import { laserHitsArena, recordLaserImpact } from './arena';
 import { shipForward } from './ship';
 import { vec3Add, vec3Copy, vec3Normalize, vec3Scale } from './vec3';
 
@@ -40,11 +40,18 @@ export function updateLasers(
   for (let i = 0; i < state.lasers.length; i++) {
     const laser = state.lasers[i];
     if (!laser || !laser.active) continue;
+    state.scratch.tmpVec.x = laser.position.x;
+    state.scratch.tmpVec.y = laser.position.y;
+    state.scratch.tmpVec.z = laser.position.z;
     laser.position.x += laser.velocity.x * dt;
     laser.position.y += laser.velocity.y * dt;
     laser.position.z += laser.velocity.z * dt;
     laser.life -= dt;
-    if (laser.life <= 0 || laserHitsArena(laser.position, config.arena)) {
+    const hitArena = laserHitsArena(laser.position, config.arena);
+    if (laser.life <= 0 || hitArena) {
+      if (hitArena) {
+        recordLaserImpact(state.scratch.tmpVec, laser.position, config.arena, state.faces);
+      }
       laser.active = false;
       laser.life = 0;
     }

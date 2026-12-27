@@ -60,7 +60,12 @@ game is published at
 | Esc        | Release pointer lock (pause)  |
 
 The ship drifts with no passive drag. Walls and the inner core bounce elastically
-and flash; walls glow brighter as you approach them.
+and flash; walls glow brighter as you approach them. Outer-wall bounces send an
+expanding ripple from the contact point — a ring front travelling at
+24 u/s with a fading interior trail, reaching an 8 u radius and then
+fading out in intensity —
+and laser hits on outer walls flash the single grid cell containing
+the exact impact point.
 
 ## Mines, waves, and scoring (Milestone 2)
 

@@ -28,7 +28,7 @@ const container = document.getElementById('app');
 if (!container) throw new Error('Missing #app container');
 
 const { renderer, scene, camera, resize } = createScene(container);
-const arenaRenderer = createArenaRenderer(scene);
+const arenaRenderer = createArenaRenderer(scene, config);
 const coreHud = createCoreHud(scene);
 const shipRenderer = createShipRenderer(scene);
 const laserRenderer = createLaserRenderer(scene, config.laserPoolSize);

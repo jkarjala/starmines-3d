@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { WallFaceId } from '../sim/arena';
+import { WallFaceId, rippleIntensity } from '../sim/arena';
+import type { SimConfig } from '../sim/config';
 import type { SimState } from '../sim/game';
 
 export interface FaceDef {
@@ -11,17 +12,15 @@ export interface FaceDef {
 }
 
 const CYAN = 0x00ffff;
-const MAGENTA = 0xff00ff;
-const WALL_BLUE = 0x0088ff;
 const CORE_ORANGE = 0xff4400;
 
 const FACE_DEFS: FaceDef[] = [
-  { id: WallFaceId.OuterNegX, position: [-40, 0, 0], rotation: [0, Math.PI / 2, 0], size: 80, color: WALL_BLUE },
-  { id: WallFaceId.OuterPosX, position: [40, 0, 0], rotation: [0, -Math.PI / 2, 0], size: 80, color: WALL_BLUE },
+  { id: WallFaceId.OuterNegX, position: [-40, 0, 0], rotation: [0, Math.PI / 2, 0], size: 80, color: CYAN },
+  { id: WallFaceId.OuterPosX, position: [40, 0, 0], rotation: [0, -Math.PI / 2, 0], size: 80, color: CYAN },
   { id: WallFaceId.OuterNegY, position: [0, -40, 0], rotation: [Math.PI / 2, 0, 0], size: 80, color: CYAN },
-  { id: WallFaceId.OuterPosY, position: [0, 40, 0], rotation: [-Math.PI / 2, 0, 0], size: 80, color: MAGENTA },
-  { id: WallFaceId.OuterNegZ, position: [0, 0, -40], rotation: [0, 0, 0], size: 80, color: WALL_BLUE },
-  { id: WallFaceId.OuterPosZ, position: [0, 0, 40], rotation: [0, Math.PI, 0], size: 80, color: WALL_BLUE },
+  { id: WallFaceId.OuterPosY, position: [0, 40, 0], rotation: [-Math.PI / 2, 0, 0], size: 80, color: CYAN },
+  { id: WallFaceId.OuterNegZ, position: [0, 0, -40], rotation: [0, 0, 0], size: 80, color: CYAN },
+  { id: WallFaceId.OuterPosZ, position: [0, 0, 40], rotation: [0, Math.PI, 0], size: 80, color: CYAN },
   { id: WallFaceId.CoreNegX, position: [-10, 0, 0], rotation: [0, Math.PI / 2, 0], size: 20, color: CORE_ORANGE },
   { id: WallFaceId.CorePosX, position: [10, 0, 0], rotation: [0, -Math.PI / 2, 0], size: 20, color: CORE_ORANGE },
   { id: WallFaceId.CoreNegY, position: [0, -10, 0], rotation: [Math.PI / 2, 0, 0], size: 20, color: CORE_ORANGE },
@@ -35,16 +34,57 @@ export const CORE_FACE_DEFS: readonly FaceDef[] = FACE_DEFS.filter(
   (def) => def.id >= WallFaceId.CoreNegX,
 );
 
-function buildGrid(size: number, color: number, spacing = 4): THREE.LineSegments {
+function buildGrid(size: number, color: number, baseIntensity: number, spacing = 4): THREE.LineSegments {
   const half = size / 2;
+  const steps = Math.round(size / spacing);
   const positions: number[] = [];
-  for (let c = -half; c <= half; c += spacing) {
-    positions.push(c, -half, 0, c, half, 0);
-    positions.push(-half, c, 0, half, c, 0);
+  // Split each full-length line into segments between adjacent grid
+  // points. Per-vertex flash colors interpolate along segments, so
+  // vertices must exist at interior intersections: with only the two
+  // endpoints per line, every vertex sits on the face perimeter and
+  // the bounce flash (centered in the face interior) would never
+  // reach any vertex. Segmenting also lets the laser flash light
+  // exactly one cell's four edges without brightening neighbours
+  // that share a corner vertex.
+  for (let cIndex = 0; cIndex <= steps; cIndex++) {
+    const c = -half + cIndex * spacing;
+    for (let i = 0; i < steps; i++) {
+      const s = -half + i * spacing;
+      positions.push(c, s, 0, c, s + spacing, 0);
+      positions.push(s, c, 0, s + spacing, c, 0);
+    }
   }
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  return new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.35 }));
+  const base = new THREE.Color(color);
+  const colors = new Float32Array(positions.length);
+  for (let i = 0; i < colors.length; i += 3) {
+    colors[i] = base.r * baseIntensity;
+    colors[i + 1] = base.g * baseIntensity;
+    colors[i + 2] = base.b * baseIntensity;
+  }
+  geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  // Material color stays white and opacity stays 1: vertex colors carry
+  // both the face color and the per-vertex intensity. depthWrite is off:
+  // adjacent faces share coincident edge lines, and depth-writing
+  // transparent lines flicker (shimmer) at those corners as the camera
+  // moves; with depthWrite off the second line simply overdraws the first.
+  return new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 1, depthWrite: false }));
+}
+
+interface OuterFaceRender {
+  positionArray: Float32Array;
+  colorArray: Float32Array;
+  colorAttr: THREE.BufferAttribute;
+  baseR: number;
+  baseG: number;
+  baseB: number;
+  facePos: THREE.Vector3;
+  quat: THREE.Quaternion;
+  invQuat: THREE.Quaternion;
+  half: number;
+  spacing: number;
+  steps: number;
 }
 
 function buildBorder(size: number, color: number): THREE.LineSegments {
@@ -63,9 +103,10 @@ export interface ArenaRenderer {
   sync: (state: SimState) => void;
 }
 
-export function createArenaRenderer(scene: THREE.Scene): ArenaRenderer {
+export function createArenaRenderer(scene: THREE.Scene, config: SimConfig): ArenaRenderer {
   const materials: THREE.MeshStandardMaterial[] = [];
-  const gridMaterials: THREE.LineBasicMaterial[] = [];
+  const outerFaces: (OuterFaceRender | undefined)[] = [];
+  const scratch = new THREE.Vector3();
 
   for (const def of FACE_DEFS) {
     const isCore = def.id >= WallFaceId.CoreNegX;
@@ -96,14 +137,28 @@ export function createArenaRenderer(scene: THREE.Scene): ArenaRenderer {
     const outward = new THREE.Vector3(def.position[0], def.position[1], def.position[2]).normalize();
 
     if (!isCore) {
-      const grid = buildGrid(def.size, def.color);
+      const grid = buildGrid(def.size, def.color, config.arena.outerGridBaseIntensity);
       grid.position.copy(mesh.position);
       grid.rotation.copy(mesh.rotation);
       scene.add(grid);
-      const gridMaterial = grid.material as THREE.LineBasicMaterial;
-      gridMaterials[def.id] = gridMaterial;
-      // Outer grids start dim; sync() brightens them as the ship approaches.
-      gridMaterial.opacity = 0.08;
+      const positionAttr = grid.geometry.getAttribute('position') as THREE.BufferAttribute;
+      const colorAttr = grid.geometry.getAttribute('color') as THREE.BufferAttribute;
+      const base = new THREE.Color(def.color);
+      const quat = mesh.quaternion.clone();
+      outerFaces[def.id] = {
+        positionArray: positionAttr.array as Float32Array,
+        colorArray: colorAttr.array as Float32Array,
+        colorAttr,
+        baseR: base.r,
+        baseG: base.g,
+        baseB: base.b,
+        facePos: mesh.position.clone(),
+        quat,
+        invQuat: quat.clone().invert(),
+        half: def.size / 2,
+        spacing: 4,
+        steps: Math.round(def.size / 4),
+      };
     }
 
     const border = buildBorder(def.size, def.color);
@@ -120,16 +175,68 @@ export function createArenaRenderer(scene: THREE.Scene): ArenaRenderer {
         const material = materials[i];
         if (!face || !material) continue;
         if (face.id <= WallFaceId.OuterPosZ) {
-          // Outer walls: the plane stays black (area between lines never
-          // glows). The grid alone carries the approach warning and the
-          // impact flash: dim at range, brighter as proximity rises,
-          // full opacity on flash.
+          // Outer walls: the plane stays black; only grid lines brighten.
+          // Per segment (two vertices): base proximity highlight plus an
+          // expanding ripple around flashPoint (age-driven via flashAge),
+          // plus a laser flash that lights only the four edges of the
+          // single grid cell containing laserFlashPoint. Segment-level
+          // (not vertex-level) laser detection keeps neighbouring cells
+          // sharing a corner vertex dark.
           material.emissiveIntensity = 0;
-          const gridMaterial = gridMaterials[i];
-          if (gridMaterial) {
-            const opacity = 0.08 + face.proximity * 0.55 + face.flash * 0.37;
-            gridMaterial.opacity = opacity > 1 ? 1 : opacity;
+          const outer = outerFaces[i];
+          if (!outer) continue;
+          scratch.set(face.flashPoint.x, face.flashPoint.y, face.flashPoint.z)
+            .subVectors(scratch, outer.facePos)
+            .applyQuaternion(outer.invQuat);
+          const fx = scratch.x;
+          const fy = scratch.y;
+          scratch.set(face.laserFlashPoint.x, face.laserFlashPoint.y, face.laserFlashPoint.z)
+            .subVectors(scratch, outer.facePos)
+            .applyQuaternion(outer.invQuat);
+          const laserX = scratch.x;
+          const laserY = scratch.y;
+          let cellMinX = 0;
+          let cellMaxX = 0;
+          let cellMinY = 0;
+          let cellMaxY = 0;
+          if (face.laserFlash > 0) {
+            const ci = Math.min(outer.steps - 1, Math.max(0, Math.floor((laserX + outer.half) / outer.spacing)));
+            const cj = Math.min(outer.steps - 1, Math.max(0, Math.floor((laserY + outer.half) / outer.spacing)));
+            cellMinX = -outer.half + ci * outer.spacing;
+            cellMaxX = cellMinX + outer.spacing;
+            cellMinY = -outer.half + cj * outer.spacing;
+            cellMaxY = cellMinY + outer.spacing;
           }
+          const baseIntensity = config.arena.outerGridBaseIntensity + face.proximity * config.arena.outerGridProximityIntensity;
+          const positions = outer.positionArray;
+          const colors = outer.colorArray;
+          for (let v = 0; v < positions.length; v += 6) {
+            const x1 = positions[v]!;
+            const y1 = positions[v + 1]!;
+            const x2 = positions[v + 3]!;
+            const y2 = positions[v + 4]!;
+            const inLaserCell = face.laserFlash > 0
+              && x1 >= cellMinX && x1 <= cellMaxX && x2 >= cellMinX && x2 <= cellMaxX
+              && y1 >= cellMinY && y1 <= cellMaxY && y2 >= cellMinY && y2 <= cellMaxY;
+            const laserAdd = inLaserCell ? face.laserFlash * 0.7 : 0;
+            let intensity1 = baseIntensity
+              + rippleIntensity(Math.hypot(x1 - fx, y1 - fy), face.flashAge, config.arena.rippleSpeed, config.arena.rippleWidth, config.arena.flashRadius, config.arena.rippleFadeRate) * 0.7
+              + laserAdd;
+            if (intensity1 > 1) intensity1 = 1;
+            else if (intensity1 < 0) intensity1 = 0;
+            colors[v] = outer.baseR * intensity1;
+            colors[v + 1] = outer.baseG * intensity1;
+            colors[v + 2] = outer.baseB * intensity1;
+            let intensity2 = baseIntensity
+              + rippleIntensity(Math.hypot(x2 - fx, y2 - fy), face.flashAge, config.arena.rippleSpeed, config.arena.rippleWidth, config.arena.flashRadius, config.arena.rippleFadeRate) * 0.7
+              + laserAdd;
+            if (intensity2 > 1) intensity2 = 1;
+            else if (intensity2 < 0) intensity2 = 0;
+            colors[v + 3] = outer.baseR * intensity2;
+            colors[v + 4] = outer.baseG * intensity2;
+            colors[v + 5] = outer.baseB * intensity2;
+          }
+          outer.colorAttr.needsUpdate = true;
         } else {
           const intensity = 0.15 + face.proximity * 1.5 + face.flash * 2.5;
           material.emissiveIntensity = intensity > 4 ? 4 : intensity;

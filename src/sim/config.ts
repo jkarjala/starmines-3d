@@ -1,11 +1,17 @@
-import type { Quat } from './quat';
-import type { Vec3 } from './vec3';
+import type { Quat } from "./quat";
+import type { Vec3 } from "./vec3";
 
 export interface ArenaConfig {
   outerHalf: Vec3;
   coreHalf: Vec3;
   shipRadius: number;
   warningRange: number;
+  flashRadius: number;
+  rippleSpeed: number;
+  rippleWidth: number;
+  rippleFadeRate: number;
+  outerGridBaseIntensity: number;
+  outerGridProximityIntensity: number;
 }
 
 export interface SimConfig {
@@ -60,5 +66,11 @@ export const DEFAULT_CONFIG: SimConfig = {
     coreHalf: { x: 10, y: 10, z: 10 },
     shipRadius: 1.2,
     warningRange: 12,
+    flashRadius: 8,
+    rippleSpeed: 24,
+    rippleWidth: 2,
+    rippleFadeRate: 2.0,
+    outerGridBaseIntensity: 0.01,
+    outerGridProximityIntensity: 0.04,
   },
 };

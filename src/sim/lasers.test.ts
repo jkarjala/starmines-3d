@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { WallFaceId } from './arena';
 import { DEFAULT_CONFIG } from './config';
 import { createSimState } from './game';
 import { createInputState } from './input';
@@ -133,6 +134,105 @@ describe('updateLasers', () => {
     }
     updateLasers(state2, input, dt, DEFAULT_CONFIG);
     expect(laser2?.active).toBe(false);
+  });
+
+  it('outer wall hit records laserFlash at the exact plane', () => {
+    const state = createSimState(DEFAULT_CONFIG);
+    const input = createInputState();
+    const laser = state.lasers[0];
+    if (laser) {
+      laser.active = true;
+      laser.position = { x: 39.9, y: 3, z: -2 };
+      laser.velocity = { x: 90, y: 0, z: 0 };
+      laser.life = 1;
+    }
+    updateLasers(state, input, dt, DEFAULT_CONFIG);
+    expect(laser?.active).toBe(false);
+    const face = state.faces[WallFaceId.OuterPosX];
+    expect(face?.laserFlash).toBe(1);
+    expect(face?.laserFlashPoint).toEqual({ x: 40, y: 3, z: -2 });
+    expect(face?.flash).toBe(0);
+  });
+
+  it('diagonal wall hit records exact tangential coordinates', () => {
+    const state = createSimState(DEFAULT_CONFIG);
+    const input = createInputState();
+    const laser = state.lasers[0];
+    if (laser) {
+      laser.active = true;
+      laser.position = { x: 39.9, y: 0, z: 0 };
+      laser.velocity = { x: 90, y: 30, z: -15 };
+      laser.life = 1;
+    }
+    updateLasers(state, input, dt, DEFAULT_CONFIG);
+    const point = state.faces[WallFaceId.OuterPosX]?.laserFlashPoint;
+    expect(point?.x).toBeCloseTo(40);
+    expect(point?.y).toBeCloseTo(0.5 * (0.1 / 1.5));
+    expect(point?.z).toBeCloseTo(-0.25 * (0.1 / 1.5));
+  });
+
+  it('corner wall hit sets both faces', () => {
+    const state = createSimState(DEFAULT_CONFIG);
+    const input = createInputState();
+    const laser = state.lasers[0];
+    if (laser) {
+      laser.active = true;
+      laser.position = { x: 39.9, y: 39.9, z: 0 };
+      laser.velocity = { x: 90, y: 90, z: 0 };
+      laser.life = 1;
+    }
+    updateLasers(state, input, dt, DEFAULT_CONFIG);
+    expect(state.faces[WallFaceId.OuterPosX]?.laserFlash).toBe(1);
+    expect(state.faces[WallFaceId.OuterPosY]?.laserFlash).toBe(1);
+    expect(state.faces[WallFaceId.OuterPosX]?.laserFlashPoint).toEqual({ x: 40, y: 40, z: 0 });
+  });
+
+  it('core hit and life expiry record no laserFlash', () => {
+    const state = createSimState(DEFAULT_CONFIG);
+    const input = createInputState();
+    const laser = state.lasers[0];
+    if (laser) {
+      laser.active = true;
+      laser.position = { x: 0, y: 0, z: 11 };
+      laser.velocity = { x: 0, y: 0, z: -90 };
+      laser.life = 1;
+    }
+    updateLasers(state, input, dt, DEFAULT_CONFIG);
+    expect(laser?.active).toBe(false);
+    expect(state.faces.every((f) => f.laserFlash === 0)).toBe(true);
+
+    const state2 = createSimState(DEFAULT_CONFIG);
+    const laser2 = state2.lasers[0];
+    if (laser2) {
+      laser2.active = true;
+      laser2.position = { x: 20, y: 0, z: 20 };
+      laser2.velocity = { x: 0, y: 0, z: 0 };
+      laser2.life = 0.01;
+    }
+    updateLasers(state2, input, dt, DEFAULT_CONFIG);
+    expect(laser2?.active).toBe(false);
+    expect(state2.faces.every((f) => f.laserFlash === 0)).toBe(true);
+  });
+
+  it('laser hit does not disturb a bounce flash on the same face', () => {
+    const state = createSimState(DEFAULT_CONFIG);
+    const input = createInputState();
+    const face = state.faces[WallFaceId.OuterPosX];
+    if (face) {
+      face.flash = 0.5;
+      face.flashPoint = { x: 1, y: 2, z: 3 };
+    }
+    const laser = state.lasers[0];
+    if (laser) {
+      laser.active = true;
+      laser.position = { x: 39.9, y: 0, z: 0 };
+      laser.velocity = { x: 90, y: 0, z: 0 };
+      laser.life = 1;
+    }
+    updateLasers(state, input, dt, DEFAULT_CONFIG);
+    expect(face?.flash).toBe(0.5);
+    expect(face?.flashPoint).toEqual({ x: 1, y: 2, z: 3 });
+    expect(face?.laserFlash).toBe(1);
   });
 
   it('pool reuse: first inactive slot', () => {

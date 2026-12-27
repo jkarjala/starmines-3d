@@ -20,14 +20,80 @@ export interface WallFaceState {
   id: WallFaceId;
   proximity: number;
   flash: number;
+  flashAge: number;
+  flashPoint: Vec3;
+  laserFlash: number;
+  laserFlashPoint: Vec3;
 }
 
 export function createWallFaces(): WallFaceState[] {
   const faces: WallFaceState[] = [];
   for (let i = 0; i < 12; i++) {
-    faces.push({ id: i as WallFaceId, proximity: 0, flash: 0 });
+    faces.push({
+      id: i as WallFaceId,
+      proximity: 0,
+      flash: 0,
+      flashAge: 0,
+      flashPoint: { x: 0, y: 0, z: 0 },
+      laserFlash: 0,
+      laserFlashPoint: { x: 0, y: 0, z: 0 },
+    });
   }
   return faces;
+}
+
+export function rippleIntensity(
+  distance: number,
+  age: number,
+  speed: number,
+  width: number,
+  maxRadius: number,
+  fadeRate: number,
+): number {
+  if (age < 0 || distance > maxRadius || width <= 0 || fadeRate < 0) return 0;
+  const r = age * speed;
+  // No hard cutoff once the front passes maxRadius: the Gaussian recedes
+  // from interior vertices and the exp(-fadeRate * age) envelope dims the
+  // front, so the ripple fades out instead of vanishing in one tick.
+  const front = Math.exp(-0.5 * ((distance - r) / width) ** 2) * Math.exp(-fadeRate * age);
+  let trail = 0;
+  if (r > 0 && distance < r) {
+    trail = 0.4 * (1 - distance / r) * Math.exp(-2.5 * age);
+  }
+  return Math.max(front, trail);
+}
+
+function recordFlash(face: WallFaceState, position: Vec3): void {
+  face.flash = 1;
+  face.flashAge = 0;
+  face.flashPoint.x = position.x;
+  face.flashPoint.y = position.y;
+  face.flashPoint.z = position.z;
+}
+
+export function recordLaserImpact(
+  prevPosition: Vec3,
+  nextPosition: Vec3,
+  arena: ArenaConfig,
+  faces: WallFaceState[],
+): void {
+  for (let axis = 0 as Axis; axis < 3; axis = (axis + 1) as Axis) {
+    const prev = getAxis(prevPosition, axis);
+    const next = getAxis(nextPosition, axis);
+    const half = getAxis(arena.outerHalf, axis);
+    if (Math.abs(next) < half) continue;
+    if (next === prev) continue;
+    const sign = next >= 0 ? 1 : -1;
+    let t = (sign * half - prev) / (next - prev);
+    if (t < 0) t = 0;
+    else if (t > 1) t = 1;
+    const face = faces[faceIdFor(axis, sign, false)];
+    if (!face) continue;
+    face.laserFlash = 1;
+    face.laserFlashPoint.x = prevPosition.x + (nextPosition.x - prevPosition.x) * t;
+    face.laserFlashPoint.y = prevPosition.y + (nextPosition.y - prevPosition.y) * t;
+    face.laserFlashPoint.z = prevPosition.z + (nextPosition.z - prevPosition.z) * t;
+  }
 }
 
 type Axis = 0 | 1 | 2;
@@ -65,14 +131,14 @@ export function collideArenaSphere(
       if (getAxis(velocity, axis) > 0) {
         setAxis(velocity, axis, -getAxis(velocity, axis));
         const face = faces[faceIdFor(axis, 1, false)];
-        if (face) face.flash = 1;
+        if (face) recordFlash(face, position);
       }
     } else if (pos < -limit) {
       setAxis(position, axis, -limit);
       if (getAxis(velocity, axis) < 0) {
         setAxis(velocity, axis, -getAxis(velocity, axis));
         const face = faces[faceIdFor(axis, -1, false)];
-        if (face) face.flash = 1;
+        if (face) recordFlash(face, position);
       }
     }
   }
@@ -101,7 +167,7 @@ export function collideArenaSphere(
         if ((sign > 0 && vel < 0) || (sign < 0 && vel > 0)) {
           setAxis(velocity, axis, -vel);
           const face = faces[faceIdFor(axis, sign, true)];
-          if (face) face.flash = 1;
+          if (face) recordFlash(face, position);
         }
       }
     }

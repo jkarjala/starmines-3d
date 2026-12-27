@@ -17,8 +17,32 @@ Neon wireframe aesthetic. Fixed-timestep simulation decoupled from rendering.
 ## Arena
 Outer box half-extents ±40, solid inner core ±10, ship radius 1.2.
 Single-step clamp + reflect on every penetrated axis (restitution 1.0),
-`flash = 1` on hit faces, decaying `exp(-6·dt)`. Proximity per face:
+`flash = 1` on hit faces, decaying `exp(-3·dt)`. Proximity per face:
 smoothstep over 12 u warning range from ship surface. 12 faces total.
+On a bounce, `collideArenaSphere` also records the clamped impact
+position in the face's preallocated `flashPoint` (last hit wins; corner
+hits set each face's own point) and resets `flashAge` to 0. Laser hits
+on outer faces are recorded separately by `recordLaserImpact` (called
+from `updateLasers` with the pre-move position) as `laserFlash = 1`
+plus the exact ray-plane `laserFlashPoint` — outer axes only, so core
+hits and life expiry flash nothing, and bounce `flash`/`flashPoint`
+are untouched. Both flashes decay in `stepSim` via `ageFlashes`
+(`flash` at `exp(-3·dt)`, `laserFlash` at `exp(-6·dt)`), which also
+increments `flashAge` until the ripple fade envelope
+`exp(-rippleFadeRate · age)` drops below 1% (`ln(100) / rippleFadeRate`,
+~2.3 s at 2.0/s), well past the front reaching `flashRadius`;
+`ageFlashes` runs in the `dying` branch too, so mine bounces ripple
+during the death hold instead of freezing. Outer-wall bounces render
+as an expanding ripple (see Rendering): `rippleIntensity(d, age,
+speed, width, maxRadius, fadeRate)` in `src/sim/arena.ts` is a Gaussian
+ring front at `r = age · rippleSpeed` (24 u/s, half-width
+`rippleWidth` 2.5 u) scaled by the `exp(-rippleFadeRate · age)`
+envelope, plus a fading interior trail, 0 beyond `flashRadius = 8`.
+There is no cutoff once the front passes `flashRadius`: the Gaussian
+recedes and the envelope dims, so the ripple fades out instead of
+vanishing. Core faces keep the scalar `flash` emissive
+glow (no ripple). Laser impacts flash the single grid cell containing
+`laserFlashPoint` (render only; no radius).
 
 ## Flight
 Local-axis thrust (W/S 30, strafe/up 22 u/s²), no passive drag.
@@ -52,10 +76,23 @@ wave 1). Mine placement uses a seeded mulberry32 RNG
 (`src/sim/rng.ts`, `SimState.rng`) for deterministic tests.
 
 ## Rendering
-12 emissive face planes; outer faces have `LineSegments` grids (spacing 4 u),
-core faces have no grid. Floor/ceiling tinted differently. Outer grids are
-dim at range and brighten with proximity; impact flash is grid-only and
-outer wall planes stay black (only the grid lines brighten). Core faces are
+12 emissive face planes; outer faces have `LineSegments` grids (spacing 4 u,
+each line split into segments between adjacent grid points), core faces
+have no grid. All outer grids and borders are cyan (`0x00ffff`). Outer wall planes stay
+black. Outer grid brightness is per-vertex (`vertexColors`, material color
+white, opacity 1, `depthWrite: false` so coincident edge lines at face
+corners do not shimmer). Each segment gets `outerGridBaseIntensity + proximity ·
+outerGridProximityIntensity` (0.01 + 0.04·proximity, dimmed so the
+ripple stands out) plus a bounce ripple
+`rippleIntensity(d, flashAge, rippleSpeed, rippleWidth, flashRadius,
+rippleFadeRate)·0.7`
+(d from `flashPoint` in face-local coordinates; a Gaussian ring front
+expanding at 24 u/s with a fading interior trail and an age fade
+envelope, reaching the 8 u rim in ~0.33 s and fading out after) —
+plus, for the
+single grid cell containing `laserFlashPoint`, `laserFlash·0.7` on that
+cell's four edges only (segment-level test, so neighbours sharing a
+corner vertex stay dark). No flash discs are used. Core faces are
 opaque (black base, depth-writing, emissive proximity/flash glow unchanged)
 so they occlude anything behind them; their border is offset +0.05 along
 the outward normal to avoid z-fighting with the depth-writing plane. The 3D HUD (`src/render/coreHud.ts` +

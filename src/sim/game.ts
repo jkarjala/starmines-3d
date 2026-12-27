@@ -134,13 +134,44 @@ export function resetSim(state: SimState, config: SimConfig): void {
     const face = state.faces[i];
     if (face) {
       face.flash = 0;
+      face.flashAge = 0;
       face.proximity = 0;
+      face.flashPoint.x = 0;
+      face.flashPoint.y = 0;
+      face.flashPoint.z = 0;
+      face.laserFlash = 0;
+      face.laserFlashPoint.x = 0;
+      face.laserFlashPoint.y = 0;
+      face.laserFlashPoint.z = 0;
     }
   }
   // Spawn wave 1 from the ship's fresh spawn position. The rng is
   // intentionally not reseeded: successive resets produce different
   // layouts, while tests can replace state.rng for determinism.
   spawnWave(state, config);
+}
+
+function ageFlashes(state: SimState, dt: number, config: SimConfig): void {
+  // Ship flash decays slower than the laser cell flash: the ripple is
+  // a soft gradient on 1px lines, so it needs more time to be seen
+  // than the laser's binary single-cell flash.
+  const flashDecay = Math.exp(-3.0 * dt);
+  const laserDecay = Math.exp(-6.0 * dt);
+  // Age until the ripple fade envelope exp(-rippleFadeRate * age) drops
+  // below 1%, well past the front reaching flashRadius, so the ripple
+  // fades out instead of being cut off at the rim. Fall back to rim age
+  // plus a second when there is no fade (fadeRate <= 0).
+  const maxAge = config.arena.rippleFadeRate > 0
+    ? Math.log(100) / config.arena.rippleFadeRate
+    : config.arena.flashRadius / config.arena.rippleSpeed + 1;
+  for (let i = 0; i < state.faces.length; i++) {
+    const face = state.faces[i];
+    if (face) {
+      face.flash *= flashDecay;
+      face.laserFlash *= laserDecay;
+      if (face.flashAge < maxAge) face.flashAge += dt;
+    }
+  }
 }
 
 export function stepSim(state: SimState, input: InputState, dt: number, config: SimConfig): void {
@@ -154,6 +185,7 @@ export function stepSim(state: SimState, input: InputState, dt: number, config: 
   if (state.dying) {
     state.deathTimer -= dt;
     updateMines(state, dt, config);
+    ageFlashes(state, dt, config);
     if (state.deathTimer <= 0) {
       respawnShip(state.ship, config);
       state.dying = false;
@@ -190,11 +222,7 @@ export function stepSim(state: SimState, input: InputState, dt: number, config: 
     state.flags.waveCleared = true;
   }
 
-  const decay = Math.exp(-6.0 * dt);
-  for (let i = 0; i < state.faces.length; i++) {
-    const face = state.faces[i];
-    if (face) face.flash *= decay;
-  }
+  ageFlashes(state, dt, config);
 
   computeProximity(state.ship.position, config.arena.shipRadius, config.arena, state.faces);
   state.time += dt;
