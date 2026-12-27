@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { GLYPH_ADVANCE, GLYPH_HEIGHT, buildTextSegments } from './vectorFont';
+import { GLYPH_ADVANCE, GLYPH_HEIGHT, buildShipSegments, buildTextSegments } from './vectorFont';
 
 const CHARSET = 'SCOREWAVHUL0123456789/';
 
@@ -45,6 +45,48 @@ describe('buildTextSegments', () => {
     expect(buildTextSegments(' ', GLYPH_HEIGHT, GLYPH_ADVANCE)).toEqual([]);
   });
 
+});
+
+describe('buildShipSegments', () => {
+  it('produces no segments for zero or negative counts', () => {
+    expect(buildShipSegments(0, GLYPH_HEIGHT, 0.5)).toEqual([]);
+    expect(buildShipSegments(-1, GLYPH_HEIGHT, 0.5)).toEqual([]);
+  });
+
+  it('keeps all coordinates finite and within the icon bounds', () => {
+    const segments = buildShipSegments(3, GLYPH_HEIGHT, 0.5);
+    expect(segments.length % 4).toBe(0);
+    expect(segments.length).toBeGreaterThan(0);
+    for (let i = 0; i < segments.length; i += 2) {
+      expect(Number.isFinite(segments[i])).toBe(true);
+      expect(Number.isFinite(segments[i + 1])).toBe(true);
+      expect(Math.abs(segments[i + 1] ?? 0)).toBeLessThanOrEqual(GLYPH_HEIGHT / 2 + 1e-9);
+    }
+  });
+
+  it('centers a single icon on the origin', () => {
+    const segments = buildShipSegments(1, GLYPH_HEIGHT, 0.5);
+    const xs = segments.filter((_, i) => i % 4 === 0 || i % 4 === 2);
+    const ys = segments.filter((_, i) => i % 4 === 1 || i % 4 === 3);
+    expect(Math.min(...xs)).toBeCloseTo(-Math.max(...xs));
+    expect(Math.min(...ys)).toBeCloseTo(-Math.max(...ys));
+  });
+
+  it('scales segment count linearly with the number of icons', () => {
+    const one = buildShipSegments(1, GLYPH_HEIGHT, 0.5);
+    expect(buildShipSegments(2, GLYPH_HEIGHT, 0.5).length).toBe(2 * one.length);
+    expect(buildShipSegments(3, GLYPH_HEIGHT, 0.5).length).toBe(3 * one.length);
+  });
+
+  it('spreads multiple icons apart', () => {
+    const one = buildShipSegments(1, GLYPH_HEIGHT, 0.5);
+    const three = buildShipSegments(3, GLYPH_HEIGHT, 0.5);
+    const maxX = (s: number[]) => Math.max(...s.filter((_, i) => i % 4 === 0 || i % 4 === 2));
+    expect(maxX(three)).toBeGreaterThan(maxX(one));
+  });
+});
+
+describe('buildTextSegments (unknown advance)', () => {
   it('renders unknown characters as a blank advance', () => {
     // '?' between two known glyphs shifts the second glyph by one advance.
     const withUnknown = buildTextSegments('O?O', GLYPH_HEIGHT, GLYPH_ADVANCE);

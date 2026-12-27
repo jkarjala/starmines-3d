@@ -261,3 +261,58 @@ export function buildTextSegments(text: string, glyphHeight: number, advance: nu
   }
   return segments;
 }
+
+// Top-down miniature of the player ship (src/render/ship.ts): pointed nose
+// at the top (y=1), swept wing tips at the sides, flat tail at the bottom.
+// Same unit-cell convention as glyphs (x: 0-1 left to right, y: 0-1 bottom
+// to top). The outline merges fuselage and wings; the spine and wing-root
+// diagonals keep it readable at HUD size.
+const SHIP_STROKES: Glyph = [
+  [
+    [0.5, 1],
+    [0.72, 0.62],
+    [1, 0.32],
+    [0.78, 0],
+    [0.22, 0],
+    [0, 0.32],
+    [0.28, 0.62],
+    [0.5, 1],
+  ],
+  [[0.5, 1], [0.5, 0]],
+  [[0.5, 0.68], [1, 0.32]],
+  [[0.5, 0.68], [0, 0.32]],
+];
+
+// Ship icons are slightly narrower than they are tall, matching the real
+// ship's wingspan (2.4) to length (2.9) ratio.
+const SHIP_WIDTH_FACTOR = 0.85;
+
+/**
+ * Flatten `count` miniature ship icons into segment endpoint pairs
+ * (x, y, x, y, ...), centered horizontally on x=0 and vertically on y=0.
+ * One icon per hull point, so icons disappear one by one as hull drops.
+ */
+export function buildShipSegments(count: number, iconHeight: number, spacing: number): number[] {
+  const n = Math.max(0, Math.floor(count));
+  if (n === 0) return [];
+  const iconWidth = iconHeight * SHIP_WIDTH_FACTOR;
+  const totalWidth = n * iconWidth + (n - 1) * spacing;
+  const segments: number[] = [];
+  for (let i = 0; i < n; i++) {
+    const originX = -totalWidth / 2 + i * (iconWidth + spacing);
+    for (const stroke of SHIP_STROKES) {
+      for (let p = 0; p + 1 < stroke.length; p++) {
+        const a = stroke[p];
+        const b = stroke[p + 1];
+        if (!a || !b) continue;
+        segments.push(
+          originX + a[0] * iconWidth,
+          (a[1] - 0.5) * iconHeight,
+          originX + b[0] * iconWidth,
+          (b[1] - 0.5) * iconHeight,
+        );
+      }
+    }
+  }
+  return segments;
+}

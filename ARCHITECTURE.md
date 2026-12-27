@@ -53,10 +53,12 @@ outer wall planes stay black (only the grid lines brighten). Core faces are
 opaque (black base, depth-writing, emissive proximity/flash glow unchanged)
 so they occlude anything behind them; their border is offset +0.05 along
 the outward normal to avoid z-fighting with the depth-writing plane. The 3D HUD (`src/render/coreHud.ts` +
-THREE-free `src/render/vectorFont.ts`) draws `SCORE`/`WAVE`/`HULL` as
-hand-authored stroke glyphs (`LineSegments`) on all 6 core faces, one
-shared geometry per line reused by every face and rebuilt only when that
-line's value changes; text is offset +0.1 along the face normal. The DOM
+THREE-free `src/render/vectorFont.ts`) draws `SCORE`/`WAVE` as
+hand-authored stroke glyphs (`LineSegments`) on all 6 core faces, and
+the hull line as one miniature ship icon (`buildShipSegments`) per hull
+point — icons disappear one by one as hull drops. One shared geometry
+per line is reused by every face and rebuilt only when that line's
+value changes; text/icons are offset +0.1 along the face normal. The DOM
 HUD is reduced to pause/game-over overlays and the controls hint.
 Pooled ship/laser/mine meshes (mines: spiky wireframe icosahedra, slow
 tumble from `state.time`). Chase camera 7 u back / 3.2 u up,
@@ -70,8 +72,8 @@ the offset can point outward when the ship is against a wall. The camera rolls w
 `lookAt` reads `camera.up`, it takes no up parameter), so the camera's
 right axis stays parallel to the ship's right axis and the wings remain
 horizontal on screen at any roll. DOM HUD reduced to pause/game-over
-overlays and the controls hint; score/wave/hull are shown as 3D text on
-the inner core walls (see above).
+overlays and the controls hint; score/wave are shown as 3D text and
+hull as ship icons on the inner core walls (see above).
 There is no DOM crosshair. A permanent faint 3D sightline
 (`src/render/sightline.ts`) draws the laser line (nose + forward, using
 the interpolated render pose — the same pose as the ship mesh and
