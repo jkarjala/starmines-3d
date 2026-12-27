@@ -46,10 +46,18 @@ wave 1). Mine placement uses a seeded mulberry32 RNG
 (`src/sim/rng.ts`, `SimState.rng`) for deterministic tests.
 
 ## Rendering
-12 emissive face planes + `LineSegments` grids (spacing 4 u); floor/ceiling
-tinted differently. Outer grids are dim at range and brighten with proximity;
-impact flash is grid-only and outer wall planes stay black (only the grid
-lines brighten). Core faces keep plane `emissiveIntensity` from proximity + flash.
+12 emissive face planes; outer faces have `LineSegments` grids (spacing 4 u),
+core faces have no grid. Floor/ceiling tinted differently. Outer grids are
+dim at range and brighten with proximity; impact flash is grid-only and
+outer wall planes stay black (only the grid lines brighten). Core faces are
+opaque (black base, depth-writing, emissive proximity/flash glow unchanged)
+so they occlude anything behind them; their border is offset +0.05 along
+the outward normal to avoid z-fighting with the depth-writing plane. The 3D HUD (`src/render/coreHud.ts` +
+THREE-free `src/render/vectorFont.ts`) draws `SCORE`/`WAVE`/`HULL` as
+hand-authored stroke glyphs (`LineSegments`) on all 6 core faces, one
+shared geometry per line reused by every face and rebuilt only when that
+line's value changes; text is offset +0.1 along the face normal. The DOM
+HUD is reduced to pause/game-over overlays and the controls hint.
 Pooled ship/laser/mine meshes (mines: spiky wireframe icosahedra, slow
 tumble from `state.time`). Chase camera 7 u back / 3.2 u up,
 smooth-damped `1 - exp(-8·dt)`, with a velocity lead of `v/8` on the
@@ -61,8 +69,9 @@ the offset can point outward when the ship is against a wall. The camera rolls w
 `camera.up` is set to the ship's local up before `lookAt` (Three's
 `lookAt` reads `camera.up`, it takes no up parameter), so the camera's
 right axis stays parallel to the ship's right axis and the wings remain
-horizontal on screen at any roll. DOM HUD (score, wave, hull,
-pause/game-over overlays); score/wave/hull text updates only on change.
+horizontal on screen at any roll. DOM HUD reduced to pause/game-over
+overlays and the controls hint; score/wave/hull are shown as 3D text on
+the inner core walls (see above).
 There is no DOM crosshair. A permanent faint 3D sightline
 (`src/render/sightline.ts`) draws the laser line (nose + forward, using
 the interpolated render pose — the same pose as the ship mesh and
@@ -98,5 +107,6 @@ the pointer.
   score, game over. Seeded mulberry32 RNG for deterministic tests.
 
 ## Testing
-Vitest, colocated `src/sim/*.test.ts` only. No WebGL/Three.js tests.
+Vitest, colocated `src/sim/*.test.ts` plus pure-logic `src/render/*.test.ts`
+(no WebGL/Three.js imports). No WebGL/Three.js tests.
 Verify each milestone: `npm run typecheck`, `npm test`, `npm run build`.

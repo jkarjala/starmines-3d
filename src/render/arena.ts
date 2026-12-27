@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { WallFaceId } from '../sim/arena';
 import type { SimState } from '../sim/game';
 
-interface FaceDef {
+export interface FaceDef {
   id: WallFaceId;
   position: [number, number, number];
   rotation: [number, number, number];
@@ -29,6 +29,11 @@ const FACE_DEFS: FaceDef[] = [
   { id: WallFaceId.CoreNegZ, position: [0, 0, -10], rotation: [0, 0, 0], size: 20, color: CORE_ORANGE },
   { id: WallFaceId.CorePosZ, position: [0, 0, 10], rotation: [0, Math.PI, 0], size: 20, color: CORE_ORANGE },
 ];
+
+// Single source of truth for the 6 inner-core faces (used by coreHud).
+export const CORE_FACE_DEFS: readonly FaceDef[] = FACE_DEFS.filter(
+  (def) => def.id >= WallFaceId.CoreNegX,
+);
 
 function buildGrid(size: number, color: number, spacing = 4): THREE.LineSegments {
   const half = size / 2;
@@ -63,14 +68,17 @@ export function createArenaRenderer(scene: THREE.Scene): ArenaRenderer {
   const gridMaterials: THREE.LineBasicMaterial[] = [];
 
   for (const def of FACE_DEFS) {
+    const isCore = def.id >= WallFaceId.CoreNegX;
     const material = new THREE.MeshStandardMaterial({
       color: 0x000000,
       emissive: def.color,
       emissiveIntensity: 0.15,
-      transparent: true,
-      opacity: 0.12,
+      // Core faces are solid obstacles: opaque and depth-writing so they
+      // occlude mines/ship behind them. Outer walls stay transparent.
+      transparent: !isCore,
+      opacity: isCore ? 1 : 0.12,
       side: THREE.DoubleSide,
-      depthWrite: false,
+      depthWrite: isCore,
     });
     materials[def.id] = material;
     // Outer wall planes stay black; only their grid lines brighten.
@@ -80,17 +88,27 @@ export function createArenaRenderer(scene: THREE.Scene): ArenaRenderer {
     mesh.rotation.set(def.rotation[0], def.rotation[1], def.rotation[2]);
     scene.add(mesh);
 
-    const grid = buildGrid(def.size, def.color);
-    grid.position.copy(mesh.position);
-    grid.rotation.copy(mesh.rotation);
-    scene.add(grid);
-    const gridMaterial = grid.material as THREE.LineBasicMaterial;
-    gridMaterials[def.id] = gridMaterial;
-    // Outer grids start dim; sync() brightens them as the ship approaches.
-    if (def.id <= WallFaceId.OuterPosZ) gridMaterial.opacity = 0.08;
+    // Core faces have no grid; only the border is lifted off the now
+    // depth-writing plane toward the corridor (away from the core
+    // center) to avoid z-fighting. The face's local +Z is not reliable
+    // for this: for X/Z faces it points into the core, which would
+    // hide the border behind the opaque plane.
+    const outward = new THREE.Vector3(def.position[0], def.position[1], def.position[2]).normalize();
+
+    if (!isCore) {
+      const grid = buildGrid(def.size, def.color);
+      grid.position.copy(mesh.position);
+      grid.rotation.copy(mesh.rotation);
+      scene.add(grid);
+      const gridMaterial = grid.material as THREE.LineBasicMaterial;
+      gridMaterials[def.id] = gridMaterial;
+      // Outer grids start dim; sync() brightens them as the ship approaches.
+      gridMaterial.opacity = 0.08;
+    }
 
     const border = buildBorder(def.size, def.color);
     border.position.copy(mesh.position);
+    if (isCore) border.position.addScaledVector(outward, 0.05);
     border.rotation.copy(mesh.rotation);
     scene.add(border);
   }

@@ -3,6 +3,7 @@ import './style.css';
 import { PointerLockInput } from './input/pointerLockInput';
 import { createArenaRenderer } from './render/arena';
 import { createChaseCamera } from './render/camera';
+import { createCoreHud } from './render/coreHud';
 import { createHud } from './render/hud';
 import { createLaserRenderer } from './render/lasers';
 import { createMineRenderer } from './render/mines';
@@ -24,6 +25,7 @@ if (!container) throw new Error('Missing #app container');
 
 const { renderer, scene, camera, resize } = createScene(container);
 const arenaRenderer = createArenaRenderer(scene);
+const coreHud = createCoreHud(scene);
 const shipRenderer = createShipRenderer(scene);
 const laserRenderer = createLaserRenderer(scene, config.laserPoolSize);
 const mineRenderer = createMineRenderer(scene, config.minePoolSize, config.mineRadius);
@@ -129,6 +131,7 @@ function frame(now: number): void {
   shipVelocity.set(state.ship.velocity.x, state.ship.velocity.y, state.ship.velocity.z);
   chaseCamera.update(renderPos, renderQuat, shipVelocity, frameDt);
   hud.sync(state, input);
+  coreHud.sync(state);
   sightline.sync(renderPos, renderQuat, state, input);
   particleRenderer.sync(state, frameDt);
   renderer.render(scene, camera);
