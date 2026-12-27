@@ -1,6 +1,11 @@
 # StarMines 3D
 
-Full 3D 6DoF Omega Race-style arena shooter built with Vite, TypeScript, and Three.js.
+Work-in-progress AI coding exercise which implements a full 3D 6DoF Omega Race inspired arena shooter built with Vite, TypeScript, and Three.js.
+
+Coded using [Kilo Code](https://kilo.ai) extension in [VS Code](https://code.visualstudio.com/) with [Muse Glimmer 1.5](https://research.meta.ai/blog/muse-glimmer-1-5) local model
+running in [Basalt](https://basaltllm.com/) on [RTX 5090](https://www.nvidia.com/en-us/geforce/graphics-cards/50-series/rtx-5090/) after initial design discussions in [Google Chat](https://workspace.google.com/products/chat/), and [Microsoft Copilot](https://www.microsoft.com/en-us/microsoft-copilot).
+
+This intro section is the only manually edited piece of content in this repository, and even here Kilo added the links below :-) The new open models released December 2026 prove that the local models are now good enough for web game development.
 
 ## Run
 
@@ -27,18 +32,18 @@ npm run typecheck
 
 ## Controls (Milestones 1–2)
 
-| Input | Action |
-|---|---|
-| W / S | Thrust forward / reverse |
-| A / D | Strafe left / right |
-| R / F | Up / down |
-| Q / E | Roll left / right |
-| Mouse | Pitch / yaw (pointer lock) |
-| Left click | Fire laser |
-| Space | Brake (exponential damping) |
-| T | Toggle auto-level (roll only) |
-| Enter | Restart after game over |
-| Esc | Release pointer lock (pause) |
+| Input      | Action                        |
+| ---------- | ----------------------------- |
+| W / S      | Thrust forward / reverse      |
+| A / D      | Strafe left / right           |
+| R / F      | Up / down                     |
+| Q / E      | Roll left / right             |
+| Mouse      | Pitch / yaw (pointer lock)    |
+| Left click | Fire laser                    |
+| Space      | Brake (exponential damping)   |
+| T          | Toggle auto-level (roll only) |
+| Enter      | Restart after game over       |
+| Esc        | Release pointer lock (pause)  |
 
 The ship drifts with no passive drag. Walls and the inner core bounce elastically
 and flash; walls glow brighter as you approach them.
