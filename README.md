@@ -2,6 +2,8 @@
 
 Work-in-progress AI coding exercise which implements a full 3D 6DoF [Omega Race](https://en.wikipedia.org/wiki/Omega_Race) inspired arena shooter built with [Vite](https://vite.dev/), [TypeScript](https://www.typescriptlang.org/), and [Three.js](https://threejs.org/).
 
+See the latest build in action in https://jkarjala.github.io/starmines-3d/.
+
 Coded using [Kilo Code](https://kilo.ai) extension in [VS Code](https://code.visualstudio.com/) with [Muse Glimmer 1.5](https://research.meta.ai/blog/muse-glimmer-1-5) local model
 running in [Basalt](https://basaltllm.com/) on [RTX 5090](https://www.nvidia.com/en-us/geforce/graphics-cards/50-series/rtx-5090/) after initial design discussions in [Google Chat](https://workspace.google.com/products/chat/), and [Microsoft Copilot](https://www.microsoft.com/en-us/microsoft-copilot).
 
