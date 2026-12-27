@@ -92,9 +92,13 @@ that follows your 6-DOF thrust input and ship speed; lasers drop in
 pitch, laser locks chirp, wall bounces thump with an FM metallic
 ring scaled by impact speed, explosions combine filtered noise with a
 sub-bass drop, and a vibrato siren warns when a mine is within 16
-units, rising from half volume to full by 8 units. Clearing a wave
-plays a wave-scaled ascending fanfare (arpeggio plus final chord)
-while the new mines stay frozen for 1.1 s; once the fanfare ends, a
-continuous voice rises in pitch and volume as the mines grow. Press `M` to mute.
+units, rising from half volume to full by 8 units. Mine, explosion,
+and laser sounds are directional (native HRTF `PannerNode`s with the
+listener at the ship), so you can hear which way a mine or explosion
+is; thrust, bounces, fanfares, and chirps stay centered. Clearing a
+wave plays a wave-scaled ascending fanfare (arpeggio plus final
+chord) while the new mines stay frozen for 1.1 s; once the fanfare
+ends, a continuous voice rises in pitch and volume as the mines
+grow. Press `M` to mute.
 Audio starts on the first click / pointer
 lock (browser autoplay policy).

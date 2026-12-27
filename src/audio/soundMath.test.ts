@@ -3,15 +3,19 @@ import { createMines } from '../sim/mines';
 import type { Mine } from '../sim/mines';
 import {
   LOCK_CHIRP_TONES,
+  PANNER_REF_DISTANCE,
   SIREN_FULL_DISTANCE,
   SIREN_MAX_GAIN,
   SIREN_RANGE,
   bounceParams,
+  computeListenerPose,
   explosionParams,
   fanfareNotes,
   growingParams,
   laserParams,
   mineGrowthProgress,
+  mostGrownMineCenter,
+  nearestMineCenter,
   nearestMineDistance,
   shouldPlayFanfare,
   shouldPlayLockChirp,
@@ -20,6 +24,8 @@ import {
   thrustGain,
   thrustLevel,
 } from './soundMath';
+import type { ListenerPose } from './soundMath';
+import type { Vec3 } from '../sim/vec3';
 
 const noThrust = {
   forward: false,
@@ -152,15 +158,15 @@ describe('sirenParams', () => {
     expect(edge.intensity).toBe(0);
     const contact = sirenParams(0)!;
     expect(contact.intensity).toBe(1);
-    expect(contact.gain).toBeGreaterThan(edge.gain);
+    // Gain is constant now; the panner attenuates with distance.
+    expect(contact.gain).toBe(edge.gain);
   });
 
-  it('volume ramps from 50% at range to 100% at full distance, then stays full', () => {
-    expect(sirenParams(SIREN_RANGE)!.gain).toBeCloseTo(SIREN_MAX_GAIN * 0.5);
-    expect(sirenParams(12)!.gain).toBeCloseTo(SIREN_MAX_GAIN * 0.75);
-    expect(sirenParams(SIREN_FULL_DISTANCE)!.gain).toBeCloseTo(SIREN_MAX_GAIN);
-    expect(sirenParams(4)!.gain).toBeCloseTo(SIREN_MAX_GAIN);
-    expect(sirenParams(0)!.gain).toBeCloseTo(SIREN_MAX_GAIN);
+  it('gain is constant: the panner owns distance falloff (ref = full distance)', () => {
+    expect(PANNER_REF_DISTANCE).toBe(SIREN_FULL_DISTANCE);
+    for (const d of [SIREN_RANGE, 12, SIREN_FULL_DISTANCE, 4, 0]) {
+      expect(sirenParams(d)!.gain).toBeCloseTo(SIREN_MAX_GAIN);
+    }
   });
 
   it('frequency and vibrato rise as the mine gets closer', () => {
@@ -265,5 +271,79 @@ describe('growingParams', () => {
     expect(growingParams(1)).toEqual({ freq: 520, gain: 0.12 });
     expect(growingParams(0.5).freq).toBeGreaterThan(growingParams(0.25).freq);
     expect(growingParams(0.5).gain).toBeGreaterThan(growingParams(0.25).gain);
+  });
+});
+
+describe('computeListenerPose', () => {
+  function pose(): ListenerPose {
+    return { position: { x: 0, y: 0, z: 0 }, forward: { x: 0, y: 0, z: 0 }, up: { x: 0, y: 0, z: 0 } };
+  }
+
+  it('identity orientation: forward -Z, up +Y, position copied', () => {
+    const out = pose();
+    computeListenerPose(
+      { position: { x: 1, y: 2, z: 3 }, orientation: { x: 0, y: 0, z: 0, w: 1 } },
+      out,
+    );
+    expect(out.position).toEqual({ x: 1, y: 2, z: 3 });
+    expect(out.forward).toEqual({ x: 0, y: 0, z: -1 });
+    expect(out.up).toEqual({ x: 0, y: 1, z: 0 });
+  });
+
+  it('rotates forward/up with the ship (90° yaw about +Y)', () => {
+    const out = pose();
+    const s = Math.SQRT1_2;
+    computeListenerPose(
+      { position: { x: 0, y: 0, z: 0 }, orientation: { x: 0, y: s, z: 0, w: s } },
+      out,
+    );
+    expect(out.forward.x).toBeCloseTo(-1);
+    expect(out.forward.y).toBeCloseTo(0);
+    expect(out.forward.z).toBeCloseTo(0);
+    expect(out.up).toEqual({ x: 0, y: 1, z: 0 });
+  });
+});
+
+describe('nearestMineCenter', () => {
+  it('Infinity when no mine is active', () => {
+    const out: Vec3 = { x: 9, y: 9, z: 9 };
+    expect(nearestMineCenter({ ship: { position: { x: 0, y: 0, z: 0 } }, mines: [] }, out)).toBe(Infinity);
+    expect(
+      nearestMineCenter({ ship: { position: { x: 0, y: 0, z: 0 } }, mines: [mineAt(1, 0, 0, false)] }, out),
+    ).toBe(Infinity);
+  });
+
+  it('returns the nearest active mine bobbed center and its distance', () => {
+    const out: Vec3 = { x: 0, y: 0, z: 0 };
+    const state = {
+      ship: { position: { x: 0, y: 0, z: 0 } },
+      mines: [mineAt(20, 0, 0), mineAt(3, 0, 0, true, Math.PI / 2)],
+    };
+    expect(nearestMineCenter(state, out)).toBeCloseTo(Math.sqrt(9 + 0.36));
+    expect(out).toEqual({ x: 3, y: 0.6, z: 0 });
+  });
+});
+
+describe('mostGrownMineCenter', () => {
+  it('null when none growing, inactive, Infinity sentinel, past duration, or duration <= 0', () => {
+    const out: Vec3 = { x: 0, y: 0, z: 0 };
+    expect(mostGrownMineCenter([], 1, out)).toBeNull();
+    expect(mostGrownMineCenter([growingMine(0.5, false)], 1, out)).toBeNull();
+    expect(mostGrownMineCenter([growingMine(Number.POSITIVE_INFINITY)], 1, out)).toBeNull();
+    expect(mostGrownMineCenter([growingMine(2)], 1, out)).toBeNull();
+    expect(mostGrownMineCenter([growingMine(0.5)], 0, out)).toBeNull();
+  });
+
+  it('returns max progress and that mine bobbed center', () => {
+    const out: Vec3 = { x: 0, y: 0, z: 0 };
+    const slow = growingMine(0.25);
+    slow.position = { x: 10, y: 0, z: 0 };
+    const fast = growingMine(0.75);
+    fast.position = { x: 5, y: 0, z: 0 };
+    fast.bobPhase = Math.PI / 2;
+    expect(mostGrownMineCenter([slow, fast], 1, out)).toBeCloseTo(0.75);
+    expect(out).toEqual({ x: 5, y: 0.6, z: 0 });
+    expect(mostGrownMineCenter([growingMine(0)], 1, out)).toBe(0);
+    expect(mostGrownMineCenter([growingMine(1)], 1, out)).toBe(1);
   });
 });

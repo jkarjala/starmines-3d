@@ -1,15 +1,18 @@
 import type { SimConfig } from '../sim/config';
 import type { SimState } from '../sim/game';
 import type { InputState } from '../sim/input';
+import type { Vec3 } from '../sim/vec3';
 import {
   LOCK_CHIRP_TONES,
+  PANNER_REF_DISTANCE,
   bounceParams,
+  computeListenerPose,
   explosionParams,
   fanfareNotes,
   growingParams,
   laserParams,
-  mineGrowthProgress,
-  nearestMineDistance,
+  mostGrownMineCenter,
+  nearestMineCenter,
   shouldPlayFanfare,
   shouldPlayLockChirp,
   sirenParams,
@@ -17,6 +20,7 @@ import {
   thrustGain,
   thrustLevel,
 } from './soundMath';
+import type { ListenerPose } from './soundMath';
 
 // Zero-dependency WebAudio sound engine: no assets, no libraries.
 // All synthesis is generated from oscillators and one shared
@@ -25,6 +29,11 @@ import {
 // one-shot events and sync() once per frame for continuous sounds.
 // Continuous paths allocate nothing; one-shot effects allocate
 // AudioNodes per event, as WebAudio requires.
+// Directional audio: the listener sits at the ship and mine /
+// explosion / laser sources route through HRTF PannerNodes
+// (inverse falloff, refDistance PANNER_REF_DISTANCE). Thrust,
+// wall-bounce, fanfare, and lock chirps stay non-positional
+// (ship-local feedback / UI cues).
 
 export interface SoundEngine {
   // Create the AudioContext and continuous voices. Must be called
@@ -54,11 +63,13 @@ interface SirenVoice {
   gain: GainNode;
   lfo: OscillatorNode;
   lfoGain: GainNode;
+  panner: PannerNode;
 }
 
 interface GrowingVoice {
   osc: OscillatorNode;
   gain: GainNode;
+  panner: PannerNode;
 }
 
 export function createSoundEngine(config: SimConfig): SoundEngine {
@@ -73,6 +84,52 @@ export function createSoundEngine(config: SimConfig): SoundEngine {
   let prevLocked = false;
   let lastLockChirpAt = -1;
   const prevExplosionActive: boolean[] = [];
+  // Preallocated scratch for listener / source positions (no
+  // allocations in step()/sync()).
+  const listenerPose: ListenerPose = {
+    position: { x: 0, y: 0, z: 0 },
+    forward: { x: 0, y: 0, z: -1 },
+    up: { x: 0, y: 1, z: 0 },
+  };
+  const sourcePos: Vec3 = { x: 0, y: 0, z: 0 };
+
+  // HRTF panner with inverse distance falloff (full gain at/below
+  // PANNER_REF_DISTANCE). Directional sources route through one;
+  // ship-local / UI sounds (thrust, bounce, fanfare, chirps) do not.
+  function createPanner(): PannerNode {
+    const panner = ctx!.createPanner();
+    panner.panningModel = 'HRTF';
+    panner.distanceModel = 'inverse';
+    panner.refDistance = PANNER_REF_DISTANCE;
+    panner.rolloffFactor = 1;
+    // Must be > 0 (0 throws RangeError). 1000 >> arena diagonal
+    // (~113 u), so falloff never hard-cuts in play.
+    panner.maxDistance = 1000;
+    return panner;
+  }
+
+  function setPannerPosition(panner: PannerNode, pos: Vec3): void {
+    panner.positionX.value = pos.x;
+    panner.positionY.value = pos.y;
+    panner.positionZ.value = pos.z;
+  }
+
+  // Listener at the ship (not the chase camera): ship-attached
+  // sources stay centered and mine distances keep their sim meaning.
+  function updateListener(state: SimState): void {
+    if (!ctx) return;
+    computeListenerPose(state.ship, listenerPose);
+    const listener = ctx.listener;
+    listener.positionX.value = listenerPose.position.x;
+    listener.positionY.value = listenerPose.position.y;
+    listener.positionZ.value = listenerPose.position.z;
+    listener.forwardX.value = listenerPose.forward.x;
+    listener.forwardY.value = listenerPose.forward.y;
+    listener.forwardZ.value = listenerPose.forward.z;
+    listener.upX.value = listenerPose.up.x;
+    listener.upY.value = listenerPose.up.y;
+    listener.upZ.value = listenerPose.up.z;
+  }
 
   function resumeIfSuspended(): void {
     if (!ctx || ctx.state !== 'suspended') return;
@@ -132,14 +189,17 @@ export function createSoundEngine(config: SimConfig): SoundEngine {
     thrust = { source: thrustSource, filter: thrustFilter, gain: thrustGainNode, lfo: thrustLfo, lfoGain: thrustLfoGain };
 
     // Proximity siren: sine + vibrato LFO on frequency, gain 0
-    // until a mine comes within range.
+    // until a mine comes within range. Panned toward the nearest
+    // mine; the panner owns distance falloff.
     const sirenOsc = ctx.createOscillator();
     sirenOsc.type = 'sine';
     sirenOsc.frequency.value = 520;
     const sirenGainNode = ctx.createGain();
     sirenGainNode.gain.value = 0;
+    const sirenPanner = createPanner();
     sirenOsc.connect(sirenGainNode);
-    sirenGainNode.connect(master);
+    sirenGainNode.connect(sirenPanner);
+    sirenPanner.connect(master);
     const sirenLfo = ctx.createOscillator();
     sirenLfo.frequency.value = 6;
     const sirenLfoGain = ctx.createGain();
@@ -148,25 +208,37 @@ export function createSoundEngine(config: SimConfig): SoundEngine {
     sirenLfoGain.connect(sirenOsc.frequency);
     sirenOsc.start();
     sirenLfo.start();
-    siren = { osc: sirenOsc, gain: sirenGainNode, lfo: sirenLfo, lfoGain: sirenLfoGain };
+    siren = { osc: sirenOsc, gain: sirenGainNode, lfo: sirenLfo, lfoGain: sirenLfoGain, panner: sirenPanner };
 
     // Mine-growing voice: triangle oscillator, gain 0 until a mine
-    // is growing (driven in sync()).
+    // is growing (driven in sync()). Panned toward the most-grown
+    // mine.
     const growingOsc = ctx.createOscillator();
     growingOsc.type = 'triangle';
     growingOsc.frequency.value = 180;
     const growingGainNode = ctx.createGain();
     growingGainNode.gain.value = 0;
+    const growingPanner = createPanner();
     growingOsc.connect(growingGainNode);
-    growingGainNode.connect(master);
+    growingGainNode.connect(growingPanner);
+    growingPanner.connect(master);
     growingOsc.start();
-    growing = { osc: growingOsc, gain: growingGainNode };
+    growing = { osc: growingOsc, gain: growingGainNode, panner: growingPanner };
   }
 
-  function playLaser(): void {
+  function playLaser(state: SimState): void {
     if (!ctx || !master) return;
     const p = laserParams();
     const t = ctx.currentTime;
+    // Panned from the nose (2 u ahead of the ship, as in updateLasers);
+    // at the listener's doorstep, so it stays centered and full gain.
+    computeListenerPose(state.ship, listenerPose);
+    sourcePos.x = listenerPose.position.x + listenerPose.forward.x * 2;
+    sourcePos.y = listenerPose.position.y + listenerPose.forward.y * 2;
+    sourcePos.z = listenerPose.position.z + listenerPose.forward.z * 2;
+    const panner = createPanner();
+    setPannerPosition(panner, sourcePos);
+    panner.connect(master);
     const osc = ctx.createOscillator();
     osc.type = 'square';
     osc.frequency.setValueAtTime(p.startFreq, t);
@@ -175,7 +247,7 @@ export function createSoundEngine(config: SimConfig): SoundEngine {
     gain.gain.setValueAtTime(p.gain, t);
     gain.gain.exponentialRampToValueAtTime(0.001, t + p.duration);
     osc.connect(gain);
-    gain.connect(master);
+    gain.connect(panner);
     osc.start(t);
     osc.stop(t + p.duration + 0.02);
   }
@@ -243,10 +315,15 @@ export function createSoundEngine(config: SimConfig): SoundEngine {
     modulator.stop(t + p.duration + 0.02);
   }
 
-  function playExplosion(kind: 'mine' | 'ship'): void {
+  function playExplosion(kind: 'mine' | 'ship', position: Vec3): void {
     if (!ctx || !master || !noiseBuffer) return;
     const p = explosionParams(kind);
     const t = ctx.currentTime;
+    // Panned to the explosion site: a distant mine kill is quiet and
+    // off to the side; a ship hit is at the listener, full blast.
+    const panner = createPanner();
+    setPannerPosition(panner, position);
+    panner.connect(master);
     const noise = ctx.createBufferSource();
     noise.buffer = noiseBuffer;
     const filter = ctx.createBiquadFilter();
@@ -258,7 +335,7 @@ export function createSoundEngine(config: SimConfig): SoundEngine {
     noiseGain.gain.exponentialRampToValueAtTime(0.001, t + p.duration);
     noise.connect(filter);
     filter.connect(noiseGain);
-    noiseGain.connect(master);
+    noiseGain.connect(panner);
     noise.start(t);
     noise.stop(t + p.duration + 0.02);
 
@@ -270,7 +347,7 @@ export function createSoundEngine(config: SimConfig): SoundEngine {
     subGain.gain.setValueAtTime(p.subGain, t);
     subGain.gain.exponentialRampToValueAtTime(0.001, t + p.duration);
     sub.connect(subGain);
-    subGain.connect(master);
+    subGain.connect(panner);
     sub.start(t);
     sub.stop(t + p.duration + 0.02);
   }
@@ -284,13 +361,14 @@ export function createSoundEngine(config: SimConfig): SoundEngine {
       for (let i = 0; i < state.explosions.length; i++) {
         const event = state.explosions[i];
         const active = event ? event.active : false;
-        if (ctx && !muted && active && !prevExplosionActive[i]) {
-          playExplosion(event ? event.kind : 'mine');
+        if (ctx && !muted && active && !prevExplosionActive[i] && event) {
+          playExplosion(event.kind, event.position);
         }
         prevExplosionActive[i] = active;
       }
       if (!ctx || muted) return;
-      if (state.flags.laserFired) playLaser();
+      updateListener(state);
+      if (state.flags.laserFired) playLaser(state);
       if (state.flags.wallBounceSpeed > 0) playBounce(state.flags.wallBounceSpeed);
       if (shouldPlayFanfare(state)) playFanfare(state.wave);
     },
@@ -301,6 +379,7 @@ export function createSoundEngine(config: SimConfig): SoundEngine {
         return;
       }
       if (input.locked) resumeIfSuspended();
+      updateListener(state);
       const t = ctx.currentTime;
 
       // Thrust roar: silent while unlocked, dying, or game over.
@@ -313,14 +392,17 @@ export function createSoundEngine(config: SimConfig): SoundEngine {
         thrust.filter.frequency.setTargetAtTime(thrustFilterFrequency(level, speed), t, 0.08);
       }
 
-      // Proximity siren.
+      // Proximity siren: panned toward the nearest mine; the
+      // panner owns distance falloff (gain is constant).
       if (siren) {
-        const params = input.locked ? sirenParams(nearestMineDistance(state)) : null;
+        const distance = input.locked ? nearestMineCenter(state, sourcePos) : Number.POSITIVE_INFINITY;
+        const params = sirenParams(distance);
         if (params) {
           siren.osc.frequency.setTargetAtTime(params.baseFreq, t, 0.05);
           siren.lfo.frequency.setTargetAtTime(params.vibratoRate, t, 0.05);
           siren.lfoGain.gain.setTargetAtTime(params.vibratoDepth, t, 0.05);
           siren.gain.gain.setTargetAtTime(params.gain, t, 0.05);
+          setPannerPosition(siren.panner, sourcePos);
         } else {
           siren.gain.gain.setTargetAtTime(0, t, 0.08);
           siren.lfoGain.gain.setTargetAtTime(0, t, 0.08);
@@ -329,16 +411,17 @@ export function createSoundEngine(config: SimConfig): SoundEngine {
 
       // Mine-growing voice: silent while unlocked, during the
       // fanfare hold, or when no mine is growing; otherwise rise
-      // with the most-grown mine's progress.
+      // with the most-grown mine's progress, panned toward it.
       if (growing) {
         const progress =
           input.locked && state.spawnHoldTimer <= 0
-            ? mineGrowthProgress(state.mines, config.mineGrowDuration)
+            ? mostGrownMineCenter(state.mines, config.mineGrowDuration, sourcePos)
             : null;
         if (progress !== null) {
           const params = growingParams(progress);
           growing.osc.frequency.setTargetAtTime(params.freq, t, 0.05);
           growing.gain.gain.setTargetAtTime(params.gain, t, 0.05);
+          setPannerPosition(growing.panner, sourcePos);
         } else {
           growing.gain.gain.setTargetAtTime(0, t, 0.05);
         }

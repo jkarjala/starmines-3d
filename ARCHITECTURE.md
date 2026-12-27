@@ -185,7 +185,8 @@ no-op. `M` toggles mute via the master gain.
   (strafe/vertical) adds 0.65, capped at 1 — plus a gentle ship-speed
   term; silent while unlocked, dying, or game over.
 - Lasers (`step()`, `flags.laserFired`): square wave dropping
-  920 → 180 Hz over 0.14 s.
+  920 → 180 Hz over 0.14 s, panned from the nose (2 u ahead of the
+  ship, so centered and full gain at the listener).
 - Laser lock chirps (`sync()`, `input.aimHitMine`): dual-tone sine
   chirp (880 → 1318.5 Hz) on lock acquisition, repeated every 0.4 s
   while held.
@@ -197,13 +198,15 @@ no-op. `M` toggles mute via the master gain.
 - Explosions (`step()`, rising edge of `state.explosions` activity —
   the particle renderer still owns consuming the events): filtered
   noise burst plus a sub-bass sine drop; ship hits are longer (1.9 s
-  vs 0.85 s), lower, and louder than mine hits.
+  vs 0.85 s), lower, and louder than mine hits. Panned to the
+  event's position, so distant mine kills are quiet and off-axis.
 - Proximity siren (continuous, `sync()`): sine with a vibrato LFO
   when the nearest active mine's bobbed center is within 16 u
-  (`SIREN_RANGE`); volume ramps linearly from 50% of max gain at
-  16 u to full gain at 8 u (`SIREN_FULL_DISTANCE`), then stays full.
-  Base frequency (520 → 1000 Hz) and vibrato rate/depth ramp inside
-  8 u as the mine closes in.
+  (`SIREN_RANGE`), panned toward that mine. Gain is constant
+  (`SIREN_MAX_GAIN`); the panner's inverse falloff (refDistance 8 u
+  = `SIREN_FULL_DISTANCE`) halves it by 16 u. Base frequency
+  (520 → 1000 Hz) and vibrato rate/depth ramp inside 8 u as the
+  mine closes in.
 - Wave-clear fanfare (`step()`, `shouldPlayFanfare` — `waveCleared`
   and wave > 1, so the initial wave-1 spawn is silent): triangle
   arpeggio C5 → E5 → G5 → C6 (plus C7 from wave 3) with a final
@@ -216,12 +219,23 @@ no-op. `M` toggles mute via the master gain.
 - Mine-growing voice (continuous, `sync()`): triangle oscillator
   whose frequency (180 → 520 Hz) and gain (0 → 0.12) follow the
   most-grown active mine's `spawnAge / mineGrowDuration`
-  (`mineGrowthProgress`); silent while unlocked, during the
-  fanfare hold, or when no mine is growing.
+  (`mostGrownMineCenter`), panned toward that mine; silent while
+  unlocked, during the fanfare hold, or when no mine is growing.
+- Directional audio: the WebAudio listener sits at the ship
+  (`computeListenerPose` — ship position, forward = local −Z, up =
+  local +Y), not the chase camera, so ship-attached sources stay
+  centered and mine distances keep their sim meaning. Mine,
+  explosion, and laser sources route through HRTF `PannerNode`s
+  with inverse distance falloff (`PANNER_REF_DISTANCE` 8 u,
+  rolloff 1, maxDistance 1000 — far beyond the arena diagonal, so
+  falloff never hard-cuts). Thrust, wall-bounce, fanfare,
+  and lock chirps stay non-positional (ship-local feedback / UI
+  cues). No library: native `PannerNode` only.
 All effect numbers are pure functions in `src/audio/soundMath.ts`
 (`thrustLevel`, `laserParams`, `bounceParams`, `explosionParams`,
-`sirenParams`, `nearestMineDistance`, `fanfareNotes`,
-`mineGrowthProgress`, `growingParams`, …) with colocated Vitest tests.
+`sirenParams`, `nearestMineCenter`, `fanfareNotes`,
+`mineGrowthProgress`, `growingParams`, `computeListenerPose`, …)
+with colocated Vitest tests.
 
 ## Milestones
 - M1: arena, 6DoF flight, proximity glow, wall bounces, lasers.

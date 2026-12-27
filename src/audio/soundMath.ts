@@ -1,5 +1,7 @@
 import { MINE_BOB_AMPLITUDE } from '../sim/mines';
 import type { Mine } from '../sim/mines';
+import { quatRotateVec } from '../sim/quat';
+import type { Quat } from '../sim/quat';
 import type { Vec3 } from '../sim/vec3';
 
 // Pure, WebAudio-free sound parameters. The WebAudio engine in
@@ -9,7 +11,11 @@ import type { Vec3 } from '../sim/vec3';
 export const SIREN_RANGE = 16; // siren sounds when a mine is within this distance
 export const SIREN_FULL_DISTANCE = 8; // siren reaches full volume at/below this distance
 export const SIREN_MAX_GAIN = 0.17; // siren gain at/below SIREN_FULL_DISTANCE
-export const SIREN_MIN_GAIN_FRACTION = 0.5; // siren gain fraction at SIREN_RANGE
+// Directional (PannerNode) attenuation: inverse model, full gain at or
+// inside this distance, refDistance / distance beyond it. Matches the
+// siren's old manual ramp (50% at 16 u, full at 8 u) so the panner can
+// own distance falloff instead of sirenParams.
+export const PANNER_REF_DISTANCE = 8;
 export const LOCK_CHIRP_REPEAT_SECONDS = 0.4; // re-chirp while a lock is held
 export const BOUNCE_MIN_SPEED = 1; // impact speeds below this are inaudible
 export const BOUNCE_REFERENCE_SPEED = 40; // impact speed at full thump gain
@@ -129,6 +135,56 @@ export interface NearestMineState {
   mines: readonly Mine[];
 }
 
+// Listener pose for the WebAudio listener: the ship's position and
+// orientation (forward = local -Z, up = local +Y, as in shipForward /
+// shipUp). Written into `out` so sync() allocates nothing per frame.
+export interface ListenerPose {
+  position: Vec3;
+  forward: Vec3;
+  up: Vec3;
+}
+
+const AXIS_FORWARD: Vec3 = { x: 0, y: 0, z: -1 };
+const AXIS_UP: Vec3 = { x: 0, y: 1, z: 0 };
+
+export function computeListenerPose(
+  ship: { position: Vec3; orientation: Quat },
+  out: ListenerPose,
+): void {
+  out.position.x = ship.position.x;
+  out.position.y = ship.position.y;
+  out.position.z = ship.position.z;
+  quatRotateVec(out.forward, ship.orientation, AXIS_FORWARD);
+  quatRotateVec(out.up, ship.orientation, AXIS_UP);
+}
+
+// Bobbed center of the nearest active mine, written into `out`, and
+// its distance from the ship — or Infinity (and `out` untouched) when
+// no mine is active. Same center collisions use.
+export function nearestMineCenter(state: NearestMineState, out: Vec3): number {
+  let best = Number.POSITIVE_INFINITY;
+  let bestMine: Mine | undefined;
+  for (let i = 0; i < state.mines.length; i++) {
+    const mine = state.mines[i];
+    if (!mine || !mine.active) continue;
+    const bob = Math.sin(mine.bobPhase) * MINE_BOB_AMPLITUDE;
+    const dx = state.ship.position.x - (mine.position.x + mine.bobAxis.x * bob);
+    const dy = state.ship.position.y - (mine.position.y + mine.bobAxis.y * bob);
+    const dz = state.ship.position.z - (mine.position.z + mine.bobAxis.z * bob);
+    const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+    if (dist < best) {
+      best = dist;
+      bestMine = mine;
+    }
+  }
+  if (!bestMine) return Number.POSITIVE_INFINITY;
+  const bob = Math.sin(bestMine.bobPhase) * MINE_BOB_AMPLITUDE;
+  out.x = bestMine.position.x + bestMine.bobAxis.x * bob;
+  out.y = bestMine.position.y + bestMine.bobAxis.y * bob;
+  out.z = bestMine.position.z + bestMine.bobAxis.z * bob;
+  return best;
+}
+
 // Distance from the ship to the nearest active mine's bobbed center
 // (the same center collisions use), or Infinity when no mine is
 // active.
@@ -155,10 +211,11 @@ export interface SirenParams {
   gain: number;
 }
 
-// Vibrato-swept proximity siren. Null beyond SIREN_RANGE. Volume
-// ramps linearly from SIREN_MIN_GAIN_FRACTION of SIREN_MAX_GAIN at
-// SIREN_RANGE to full gain at SIREN_FULL_DISTANCE, then stays full.
-// Pitch/vibrato keep their pre-doubling ramp inside SIREN_FULL_DISTANCE.
+// Vibrato-swept proximity siren. Null beyond SIREN_RANGE. Gain is
+// constant: distance falloff is owned by the PannerNode (inverse
+// model, refDistance PANNER_REF_DISTANCE = SIREN_FULL_DISTANCE), so
+// the siren is full at/below SIREN_FULL_DISTANCE and halves by
+// SIREN_RANGE. Pitch/vibrato keep their ramp inside SIREN_FULL_DISTANCE.
 export function sirenParams(
   distance: number,
   range: number = SIREN_RANGE,
@@ -166,13 +223,12 @@ export function sirenParams(
 ): SirenParams | null {
   if (!Number.isFinite(distance) || distance > range) return null;
   const intensity = Math.min(Math.max(1 - distance / fullDistance, 0), 1);
-  const volumeRamp = Math.min(Math.max((range - distance) / (range - fullDistance), 0), 1);
   return {
     intensity,
     baseFreq: 520 + 480 * intensity,
     vibratoRate: 5.5 + 2.5 * intensity,
     vibratoDepth: 20 + 40 * intensity,
-    gain: SIREN_MAX_GAIN * (SIREN_MIN_GAIN_FRACTION + (1 - SIREN_MIN_GAIN_FRACTION) * volumeRamp),
+    gain: SIREN_MAX_GAIN,
   };
 }
 
@@ -245,4 +301,30 @@ export interface GrowingParams {
 // with growth progress, silent (gain 0) at progress 0.
 export function growingParams(progress: number): GrowingParams {
   return { freq: 180 + 340 * progress, gain: 0.12 * progress };
+}
+
+// Growth progress of the most-grown active mine, in [0, 1], with its
+// bobbed center written into `out` — or null (and `out` untouched)
+// when no mine is growing. Same selection criteria as
+// mineGrowthProgress; the center lets the growing voice pan toward
+// the mine that is actually spawning.
+export function mostGrownMineCenter(mines: readonly Mine[], duration: number, out: Vec3): number | null {
+  if (duration <= 0) return null;
+  let best: number | null = null;
+  let bestMine: Mine | undefined;
+  for (let i = 0; i < mines.length; i++) {
+    const mine = mines[i];
+    if (!mine || !mine.active || !Number.isFinite(mine.spawnAge) || mine.spawnAge > duration) continue;
+    const progress = Math.min(Math.max(mine.spawnAge / duration, 0), 1);
+    if (best === null || progress > best) {
+      best = progress;
+      bestMine = mine;
+    }
+  }
+  if (!bestMine || best === null) return null;
+  const bob = Math.sin(bestMine.bobPhase) * MINE_BOB_AMPLITUDE;
+  out.x = bestMine.position.x + bestMine.bobAxis.x * bob;
+  out.y = bestMine.position.y + bestMine.bobAxis.y * bob;
+  out.z = bestMine.position.z + bestMine.bobAxis.z * bob;
+  return best;
 }
