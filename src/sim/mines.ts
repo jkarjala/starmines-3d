@@ -209,6 +209,7 @@ function recordExplosion(state: SimState, kind: 'mine' | 'ship', x: number, y: n
   }
   if (!slot) return;
   slot.active = true;
+  slot.id = ++state.nextExplosionId;
   slot.kind = kind;
   slot.position.x = x;
   slot.position.y = y;

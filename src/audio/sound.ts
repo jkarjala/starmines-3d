@@ -30,10 +30,10 @@ import type { ListenerPose } from './soundMath';
 // Continuous paths allocate nothing; one-shot effects allocate
 // AudioNodes per event, as WebAudio requires.
 // Directional audio: the listener sits at the ship and mine /
-// explosion / laser sources route through HRTF PannerNodes
-// (inverse falloff, refDistance PANNER_REF_DISTANCE). Thrust,
-// wall-bounce, fanfare, and lock chirps stay non-positional
-// (ship-local feedback / UI cues).
+// explosion sources route through HRTF PannerNodes (inverse
+// falloff, refDistance PANNER_REF_DISTANCE); the laser uses an
+// equalpower panner. Thrust, wall-bounce, fanfare, and lock
+// chirps stay non-positional (ship-local feedback / UI cues).
 
 export interface SoundEngine {
   // Create the AudioContext and continuous voices. Must be called
@@ -83,7 +83,7 @@ export function createSoundEngine(config: SimConfig): SoundEngine {
   let lastResumeAttempt = 0;
   let prevLocked = false;
   let lastLockChirpAt = -1;
-  const prevExplosionActive: boolean[] = [];
+  const lastExplosionId: number[] = [];
   // Preallocated scratch for listener / source positions (no
   // allocations in step()/sync()).
   const listenerPose: ListenerPose = {
@@ -237,6 +237,9 @@ export function createSoundEngine(config: SimConfig): SoundEngine {
     sourcePos.y = listenerPose.position.y + listenerPose.forward.y * 2;
     sourcePos.z = listenerPose.position.z + listenerPose.forward.z * 2;
     const panner = createPanner();
+    // Laser is ship-local (nose at the listener): equalpower, not
+    // HRTF (reserved for explosions, siren, and growing mines).
+    panner.panningModel = 'equalpower';
     setPannerPosition(panner, sourcePos);
     panner.connect(master);
     const osc = ctx.createOscillator();
@@ -248,6 +251,11 @@ export function createSoundEngine(config: SimConfig): SoundEngine {
     gain.gain.exponentialRampToValueAtTime(0.001, t + p.duration);
     osc.connect(gain);
     gain.connect(panner);
+    osc.onended = () => {
+      osc.disconnect();
+      gain.disconnect();
+      panner.disconnect();
+    };
     osc.start(t);
     osc.stop(t + p.duration + 0.02);
   }
@@ -265,6 +273,10 @@ export function createSoundEngine(config: SimConfig): SoundEngine {
       gain.gain.exponentialRampToValueAtTime(0.001, start + tone.duration);
       osc.connect(gain);
       gain.connect(master);
+      osc.onended = () => {
+        osc.disconnect();
+        gain.disconnect();
+      };
       osc.start(start);
       osc.stop(start + tone.duration + 0.02);
     }
@@ -283,6 +295,10 @@ export function createSoundEngine(config: SimConfig): SoundEngine {
       gain.gain.exponentialRampToValueAtTime(0.001, start + tone.duration);
       osc.connect(gain);
       gain.connect(master);
+      osc.onended = () => {
+        osc.disconnect();
+        gain.disconnect();
+      };
       osc.start(start);
       osc.stop(start + tone.duration + 0.02);
     }
@@ -309,6 +325,12 @@ export function createSoundEngine(config: SimConfig): SoundEngine {
     gain.gain.exponentialRampToValueAtTime(0.001, t + p.duration);
     carrier.connect(gain);
     gain.connect(master);
+    carrier.onended = () => {
+      carrier.disconnect();
+      gain.disconnect();
+      modulator.disconnect();
+      modGain.disconnect();
+    };
     carrier.start(t);
     modulator.start(t);
     carrier.stop(t + p.duration + 0.02);
@@ -348,6 +370,14 @@ export function createSoundEngine(config: SimConfig): SoundEngine {
     subGain.gain.exponentialRampToValueAtTime(0.001, t + p.duration);
     sub.connect(subGain);
     subGain.connect(panner);
+    sub.onended = () => {
+      noise.disconnect();
+      filter.disconnect();
+      noiseGain.disconnect();
+      sub.disconnect();
+      subGain.disconnect();
+      panner.disconnect();
+    };
     sub.start(t);
     sub.stop(t + p.duration + 0.02);
   }
@@ -356,15 +386,15 @@ export function createSoundEngine(config: SimConfig): SoundEngine {
     ensure,
 
     step(state: SimState): void {
-      // Snapshot explosion activity even without a context so a
-      // later ensure() does not replay stale events.
+      // Snapshot explosion ids even without a context so a later
+      // ensure() does not replay stale events. Compare ids (not
+      // activity) so an overwritten pool slot still triggers audio.
       for (let i = 0; i < state.explosions.length; i++) {
         const event = state.explosions[i];
-        const active = event ? event.active : false;
-        if (ctx && !muted && active && !prevExplosionActive[i] && event) {
+        if (event && ctx && !muted && event.active && event.id !== lastExplosionId[i]) {
           playExplosion(event.kind, event.position);
         }
-        prevExplosionActive[i] = active;
+        if (event) lastExplosionId[i] = event.id;
       }
       if (!ctx || muted) return;
       updateListener(state);

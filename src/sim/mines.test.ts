@@ -235,6 +235,49 @@ describe('checkLaserMineCollisions', () => {
     expect(events[0]?.position).toEqual({ x: 10.6, y: 0, z: 0 });
   });
 
+  it('assigns monotonic ids to successive explosions', () => {
+    const state = createSimState(DEFAULT_CONFIG);
+    const hit = (mineIndex: number, laserIndex: number) => {
+      const mine = state.mines[mineIndex];
+      const laser = state.lasers[laserIndex];
+      if (!mine || !laser) return;
+      mine.active = true;
+      mine.radius = DEFAULT_CONFIG.mineRadius;
+      mine.position = { x: 10, y: 0, z: 0 };
+      laser.active = true;
+      laser.position = { x: 10, y: 0, z: 0 };
+      laser.life = 1;
+      checkLaserMineCollisions(state, DEFAULT_CONFIG);
+    };
+    hit(0, 0);
+    expect(state.explosions[0]?.id).toBe(1);
+    hit(1, 1);
+    expect(state.explosions[1]?.id).toBe(2);
+    expect(state.nextExplosionId).toBe(2);
+  });
+
+  it('increments the id when overwriting a full pool slot', () => {
+    const state = createSimState(DEFAULT_CONFIG);
+    for (const explosion of state.explosions) {
+      explosion.active = true;
+      explosion.id = 41;
+    }
+    state.nextExplosionId = 41;
+    const mine = state.mines[0];
+    const laser = state.lasers[0];
+    if (!mine || !laser) return;
+    mine.active = true;
+    mine.radius = DEFAULT_CONFIG.mineRadius;
+    mine.position = { x: 10, y: 0, z: 0 };
+    laser.active = true;
+    laser.position = { x: 10, y: 0, z: 0 };
+    laser.life = 1;
+    checkLaserMineCollisions(state, DEFAULT_CONFIG);
+    // Slot 0 is overwritten with a fresh, larger id.
+    expect(state.explosions[0]?.active).toBe(true);
+    expect(state.explosions[0]?.id).toBe(42);
+  });
+
   it('records the mine velocity on its explosion', () => {
     const state = createSimState(DEFAULT_CONFIG);
     const mine = state.mines[0];

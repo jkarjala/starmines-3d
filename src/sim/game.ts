@@ -41,6 +41,10 @@ export interface StepFlags {
 // 'ship'), so particles inherit the source's motion.
 export interface ExplosionEvent {
   active: boolean;
+  // Monotonic id assigned when the event is spawned (first spawn is
+  // 1; 0 = never spawned). Lets consumers detect a fresh event even
+  // when a pool slot is overwritten while still active.
+  id: number;
   kind: 'mine' | 'ship';
   position: Vec3;
   velocity: Vec3;
@@ -49,7 +53,7 @@ export interface ExplosionEvent {
 export function createExplosions(poolSize: number): ExplosionEvent[] {
   const explosions: ExplosionEvent[] = [];
   for (let i = 0; i < poolSize; i++) {
-    explosions.push({ active: false, kind: 'mine', position: { x: 0, y: 0, z: 0 }, velocity: { x: 0, y: 0, z: 0 } });
+    explosions.push({ active: false, id: 0, kind: 'mine', position: { x: 0, y: 0, z: 0 }, velocity: { x: 0, y: 0, z: 0 } });
   }
   return explosions;
 }
@@ -71,6 +75,9 @@ export interface SimState {
   flags: StepFlags;
   scratch: SimScratch;
   rng: Rng;
+  // Next explosion id to assign; monotonic for the state's lifetime
+  // (not reset by resetSim) so ids never repeat.
+  nextExplosionId: number;
 }
 
 export function createSimState(config: SimConfig): SimState {
@@ -103,6 +110,7 @@ export function createSimState(config: SimConfig): SimState {
       bounce: { speed: 0 },
     },
     rng: createRng(12345),
+    nextExplosionId: 0,
   };
   return state;
 }

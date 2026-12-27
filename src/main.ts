@@ -47,6 +47,12 @@ const sound = createSoundEngine(config);
 renderer.domElement.addEventListener('click', () => {
   // AudioContext creation/resume needs a user gesture.
   sound.ensure();
+  if (state.gameOver) {
+    resetSim(state, config);
+    input.aimX = 0;
+    input.aimY = 0;
+    input.firing = false;
+  }
   if (!input.locked) {
     renderer.domElement.requestPointerLock();
   }
@@ -57,13 +63,13 @@ window.addEventListener('keydown', (event) => {
 });
 
 // Enter restarts after game over (R is strafe-up, never restart).
-// Pointer lock is re-acquired by clicking the canvas, as before.
 window.addEventListener('keydown', (event) => {
   if (event.code === 'Enter' && state.gameOver) {
     resetSim(state, config);
     input.aimX = 0;
     input.aimY = 0;
     input.firing = false;
+    renderer.domElement.requestPointerLock();
   }
 });
 
@@ -73,6 +79,7 @@ window.addEventListener('resize', () => {
 
 let lastTime = performance.now();
 let accumulator = 0;
+let wasDying = false;
 
 // Render interpolation: the sim advances at a fixed 60 Hz, but the display
 // may refresh faster (e.g. 240 Hz), so sim-driven visuals would otherwise
@@ -230,17 +237,25 @@ function frame(now: number): void {
 
   if (input.locked) {
     sound.ensure();
-    // Aim from the pre-step pose so lasers fired in this tick's
-    // stepSim travel along the current gimbal direction.
-    aimShipPos.set(state.ship.position.x, state.ship.position.y, state.ship.position.z);
-    aimShipQuat.set(state.ship.orientation.x, state.ship.orientation.y, state.ship.orientation.z, state.ship.orientation.w);
-    updateAim(aimShipPos, aimShipQuat);
     accumulator += frameDt;
     while (accumulator >= config.dt) {
       prevPos.set(state.ship.position.x, state.ship.position.y, state.ship.position.z);
       prevQuat.set(state.ship.orientation.x, state.ship.orientation.y, state.ship.orientation.z, state.ship.orientation.w);
       snapshotLasers();
+      // Refresh aim from the current (pre-step) pose on every step so
+      // multi-step frames never fire using a stale aim vector.
+      aimShipPos.set(state.ship.position.x, state.ship.position.y, state.ship.position.z);
+      aimShipQuat.set(state.ship.orientation.x, state.ship.orientation.y, state.ship.orientation.z, state.ship.orientation.w);
+      updateAim(aimShipPos, aimShipQuat);
       stepSim(state, input, config.dt, config);
+      // Respawn: dying -> false means the ship just respawned; drop
+      // any pre-death turn/fire inputs.
+      if (wasDying && !state.dying) {
+        input.aimX = 0;
+        input.aimY = 0;
+        input.firing = false;
+      }
+      wasDying = state.dying;
       // Per-step one-shots (laser, wall bounce, explosions) so
       // multiple ticks in one frame do not lose events.
       sound.step(state, input);

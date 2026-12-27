@@ -170,8 +170,10 @@ burst's max life): the ship is held at the impact point with velocity
 zeroed and hidden, the chase camera stays focused on the explosion,
 and `stepSim` respawns only when the timer expires (hull 0 then sets
 `gameOver`).
-`Enter` in `main.ts` calls `resetSim` when `gameOver`; clicking re-locks
-the pointer.
+`Enter` or clicking the canvas in `main.ts` calls `resetSim` when
+`gameOver` (resetting the aim cursor and firing first) and requests
+pointer lock. A `dying` → respawn transition likewise resets the aim
+cursor and firing.
 
 ## Sound
 `src/audio/sound.ts` (`createSoundEngine`) synthesizes everything from
@@ -195,8 +197,10 @@ no-op. `M` toggles mute via the master gain.
   duration scale with the ship's largest pre-reflection velocity
   component reported by `collideArenaSphere`'s optional `BounceReport`
   out-param (mine bounces report nothing). Silent below 1 u/s.
-- Explosions (`step()`, rising edge of `state.explosions` activity —
-  the particle renderer still owns consuming the events): filtered
+- Explosions (`step()`, new `state.explosions` id per slot — the
+  particle renderer still owns consuming the events; ids are
+  monotonic via `SimState.nextExplosionId`, so an overwritten pool
+  slot still triggers audio): filtered
   noise burst plus a sub-bass sine drop; ship hits are longer (1.9 s
   vs 0.85 s), lower, and louder than mine hits. Panned to the
   event's position, so distant mine kills are quiet and off-axis.
@@ -224,13 +228,15 @@ no-op. `M` toggles mute via the master gain.
 - Directional audio: the WebAudio listener sits at the ship
   (`computeListenerPose` — ship position, forward = local −Z, up =
   local +Y), not the chase camera, so ship-attached sources stay
-  centered and mine distances keep their sim meaning. Mine,
-  explosion, and laser sources route through HRTF `PannerNode`s
-  with inverse distance falloff (`PANNER_REF_DISTANCE` 8 u,
-  rolloff 1, maxDistance 1000 — far beyond the arena diagonal, so
-  falloff never hard-cuts). Thrust, wall-bounce, fanfare,
-  and lock chirps stay non-positional (ship-local feedback / UI
-  cues). No library: native `PannerNode` only.
+  centered and mine distances keep their sim meaning. Mine and
+  explosion sources route through HRTF `PannerNode`s with inverse
+  distance falloff (`PANNER_REF_DISTANCE` 8 u, rolloff 1,
+  maxDistance 1000 — far beyond the arena diagonal, so falloff
+  never hard-cuts); the laser uses an equalpower panner. Thrust,
+  wall-bounce, fanfare, and lock chirps stay non-positional
+  (ship-local feedback / UI cues). One-shot effects disconnect
+  their nodes in the primary source's `onended` handler. No
+  library: native `PannerNode` only.
 All effect numbers are pure functions in `src/audio/soundMath.ts`
 (`thrustLevel`, `laserParams`, `bounceParams`, `explosionParams`,
 `sirenParams`, `nearestMineCenter`, `fanfareNotes`,

@@ -22,6 +22,8 @@ describe('createSimState', () => {
     expect(state.gameOver).toBe(false);
     expect(state.time).toBe(0);
     expect(state.faces.length).toBe(12);
+    expect(state.explosions.every((e) => e.id === 0)).toBe(true);
+    expect(state.nextExplosionId).toBe(0);
     expect(typeof state.rng.next).toBe('function');
   });
 });
@@ -111,6 +113,13 @@ describe('stepSim', () => {
     expect(state.flags.laserFired).toBe(false);
     expect(state.flags.wallBounceSpeed).toBe(0);
     expect(state.faces.every((f) => f.flashAge === 0)).toBe(true);
+  });
+
+  it('resetSim does not reset the monotonic explosion id counter', () => {
+    const state = createSimState(DEFAULT_CONFIG);
+    state.nextExplosionId = 7;
+    resetSim(state, DEFAULT_CONFIG);
+    expect(state.nextExplosionId).toBe(7);
   });
 
   it('resetSim spawns wave 1 with 5 mines and full hull', () => {
