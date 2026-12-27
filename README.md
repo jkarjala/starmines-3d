@@ -30,15 +30,17 @@ npm test
 npm run typecheck
 ```
 
-## Deployment (GitLab Pages)
+## Deployment (GitHub Pages)
 
-`.gitlab-ci.yml` runs on every push / merge request: `test` (typecheck +
-`npm test`) gates `build` (`npm run build` → `dist/`), and a successful
-build on the default branch is published by the `pages` job, which copies
-`dist/` to `public/` (the directory GitLab Pages serves). The published
-site is available at `https://<group>.gitlab.io/<project>/` once the
-pipeline succeeds. Vite is configured with `base: './'` so asset URLs stay
-relative and resolve under that subpath.
+`.github/workflows/deploy.yml` runs `npm ci`, `npm run typecheck`,
+`npm test`, and `npm run build` on pushes to `master` and on pull requests
+targeting `master`. Pushes to `master` additionally deploy `dist/` to
+GitHub Pages via `actions/configure-pages@v5`,
+`actions/upload-pages-artifact@v3`, and `actions/deploy-pages@v4`, so the
+game is published at
+<https://jkarjala.github.io/starmines-3d/>. Vite is configured with
+`base: './'` so asset URLs stay relative and resolve under the
+`/starmines-3d/` subpath.
 
 ## Controls (Milestones 1–2)
 
