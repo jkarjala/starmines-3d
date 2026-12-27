@@ -170,10 +170,20 @@ export function spawnWave(state: SimState, config: SimConfig): void {
 // (position + bobAxis * sin(phase) * MINE_BOB_AMPLITUDE) so the
 // hitbox matches the rendered mine.
 export function updateMines(state: SimState, dt: number, config: SimConfig): void {
+  // Fanfare hold: tick once per stepSim (both normal and dying branches
+  // call updateMines once). The timer is decremented first and clamped
+  // at 0, so the step on which it reaches 0 resumes growth that same
+  // tick; while it remains > 0, growing mines stay frozen at spawnAge.
+  let held = false;
+  if (state.spawnHoldTimer > 0) {
+    state.spawnHoldTimer = Math.max(0, state.spawnHoldTimer - dt);
+    held = state.spawnHoldTimer > 0;
+  }
   for (let i = 0; i < state.mines.length; i++) {
     const mine = state.mines[i];
     if (!mine || !mine.active) continue;
     if (mine.spawnAge < config.mineGrowDuration) {
+      if (held) continue;
       mine.spawnAge += dt;
       if (mine.spawnAge < config.mineGrowDuration) continue;
     }

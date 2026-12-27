@@ -158,6 +158,41 @@ describe('updateMines', () => {
     updateMines(state, dt, DEFAULT_CONFIG);
     expect(mine.position.x).toBe(0);
   });
+
+  it('freezes spawnAge while spawnHoldTimer > 0, then resumes on the crossing step', () => {
+    const state = stateWithWave(1, 3);
+    const mine = activeMines(state)[0];
+    expect(mine).toBeDefined();
+    if (!mine) return;
+    const spawn = { ...mine.position };
+    state.spawnHoldTimer = 0.5;
+    updateMines(state, dt, DEFAULT_CONFIG);
+    expect(state.spawnHoldTimer).toBeCloseTo(0.5 - dt);
+    expect(mine.spawnAge).toBe(0);
+    expect(mine.position).toEqual(spawn);
+    // Drain the hold; spawnAge stays 0 until the timer reaches 0.
+    while (state.spawnHoldTimer > dt) updateMines(state, dt, DEFAULT_CONFIG);
+    expect(mine.spawnAge).toBe(0);
+    // The step that brings the timer to 0 resumes growth that same tick.
+    updateMines(state, dt, DEFAULT_CONFIG);
+    expect(state.spawnHoldTimer).toBe(0);
+    expect(mine.spawnAge).toBeCloseTo(dt);
+  });
+
+  it('clamps spawnHoldTimer at 0 and lets non-growing mines drift during a hold', () => {
+    const state = createSimState(DEFAULT_CONFIG);
+    const mine = state.mines[0];
+    if (!mine) return;
+    mine.active = true;
+    mine.radius = DEFAULT_CONFIG.mineRadius;
+    mine.spawnAge = Number.POSITIVE_INFINITY;
+    mine.position = { x: 0, y: 0, z: 0 };
+    mine.velocity = { x: 10, y: 0, z: 0 };
+    state.spawnHoldTimer = dt / 2;
+    updateMines(state, dt, DEFAULT_CONFIG);
+    expect(state.spawnHoldTimer).toBe(0);
+    expect(mine.position.x).toBeCloseTo(10 * dt);
+  });
 });
 
 describe('checkLaserMineCollisions', () => {

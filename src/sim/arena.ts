@@ -115,12 +115,26 @@ function faceIdFor(axis: Axis, sign: number, core: boolean): WallFaceId {
   return (base + axis * 2 + (sign > 0 ? 1 : 0)) as WallFaceId;
 }
 
+// Optional out-param for the caller (ship only): the largest
+// pre-reflection velocity component magnitude across any axis that
+// actually reflected this call, or 0 when nothing reflected. The
+// caller must zero `speed` before the call; mine bounces pass no
+// out-param and report nothing.
+export interface BounceReport {
+  speed: number;
+}
+
+function noteBounce(bounce: BounceReport | undefined, speed: number): void {
+  if (bounce && speed > bounce.speed) bounce.speed = speed;
+}
+
 export function collideArenaSphere(
   position: Vec3,
   velocity: Vec3,
   radius: number,
   arena: ArenaConfig,
   faces: WallFaceState[],
+  bounce?: BounceReport,
 ): void {
   // Outer box: clamp each axis independently.
   for (let axis = 0 as Axis; axis < 3; axis = (axis + 1) as Axis) {
@@ -129,6 +143,7 @@ export function collideArenaSphere(
     if (pos > limit) {
       setAxis(position, axis, limit);
       if (getAxis(velocity, axis) > 0) {
+        noteBounce(bounce, getAxis(velocity, axis));
         setAxis(velocity, axis, -getAxis(velocity, axis));
         const face = faces[faceIdFor(axis, 1, false)];
         if (face) recordFlash(face, position);
@@ -136,6 +151,7 @@ export function collideArenaSphere(
     } else if (pos < -limit) {
       setAxis(position, axis, -limit);
       if (getAxis(velocity, axis) < 0) {
+        noteBounce(bounce, -getAxis(velocity, axis));
         setAxis(velocity, axis, -getAxis(velocity, axis));
         const face = faces[faceIdFor(axis, -1, false)];
         if (face) recordFlash(face, position);
@@ -165,6 +181,7 @@ export function collideArenaSphere(
         // Moving toward the core: on the positive side vel < 0, on the
         // negative side vel > 0.
         if ((sign > 0 && vel < 0) || (sign < 0 && vel > 0)) {
+          noteBounce(bounce, Math.abs(vel));
           setAxis(velocity, axis, -vel);
           const face = faces[faceIdFor(axis, sign, true)];
           if (face) recordFlash(face, position);

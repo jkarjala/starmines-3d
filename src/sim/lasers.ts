@@ -76,6 +76,7 @@ export function updateLasers(
       laser.life = config.laserLife;
       laser.active = true;
       state.ship.fireCooldown = config.fireInterval;
+      state.flags.laserFired = true;
       break;
     }
   }

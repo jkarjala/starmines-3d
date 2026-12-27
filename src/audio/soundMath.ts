@@ -1,0 +1,248 @@
+import { MINE_BOB_AMPLITUDE } from '../sim/mines';
+import type { Mine } from '../sim/mines';
+import type { Vec3 } from '../sim/vec3';
+
+// Pure, WebAudio-free sound parameters. The WebAudio engine in
+// sound.ts turns these into nodes; keeping the numbers here makes
+// every effect testable in Node (no AudioContext, no Three.js).
+
+export const SIREN_RANGE = 16; // siren sounds when a mine is within this distance
+export const SIREN_FULL_DISTANCE = 8; // siren reaches full volume at/below this distance
+export const SIREN_MAX_GAIN = 0.17; // siren gain at/below SIREN_FULL_DISTANCE
+export const SIREN_MIN_GAIN_FRACTION = 0.5; // siren gain fraction at SIREN_RANGE
+export const LOCK_CHIRP_REPEAT_SECONDS = 0.4; // re-chirp while a lock is held
+export const BOUNCE_MIN_SPEED = 1; // impact speeds below this are inaudible
+export const BOUNCE_REFERENCE_SPEED = 40; // impact speed at full thump gain
+export const BOUNCE_MAX_SPEED = 80; // impact speed at which pitch/gain saturate
+
+export interface ThrustInput {
+  forward: boolean;
+  back: boolean;
+  strafeLeft: boolean;
+  strafeRight: boolean;
+  up: boolean;
+  down: boolean;
+}
+
+// 6-DOF thrust level in [0, 1]: primary thrust (W/S) is full roar,
+// each secondary axis (strafe / vertical) adds 0.65, capped at 1 so
+// any two axes together already sound like full thrust.
+export function thrustLevel(input: ThrustInput): number {
+  let level = 0;
+  if (input.forward || input.back) level += 1;
+  if (input.strafeLeft || input.strafeRight) level += 0.65;
+  if (input.up || input.down) level += 0.65;
+  return level > 1 ? 1 : level;
+}
+
+export function thrustGain(level: number): number {
+  return 0.3 * level;
+}
+
+// Lowpass cutoff for the noise roar: rises with thrust and, more
+// gently, with ship speed so a fast drift still hisses.
+export function thrustFilterFrequency(level: number, speed = 0): number {
+  const clampedSpeed = speed < 0 ? 0 : speed > 60 ? 60 : speed;
+  return 160 + level * 950 + clampedSpeed * 5;
+}
+
+export interface LaserSoundParams {
+  startFreq: number;
+  endFreq: number;
+  duration: number;
+  gain: number;
+}
+
+// Pitch-dropping square-wave shot.
+export function laserParams(): LaserSoundParams {
+  return { startFreq: 920, endFreq: 180, duration: 0.14, gain: 0.18 };
+}
+
+export interface LockChirpTone {
+  freq: number;
+  offset: number; // seconds from chirp start
+  duration: number;
+}
+
+// Dual-tone lock chirp: two ascending sine blips.
+export const LOCK_CHIRP_TONES: readonly LockChirpTone[] = [
+  { freq: 880, offset: 0, duration: 0.07 },
+  { freq: 1318.5, offset: 0.09, duration: 0.09 },
+];
+
+// Chirp on the rising edge of a lock, then repeat while held.
+export function shouldPlayLockChirp(
+  prevLocked: boolean,
+  locked: boolean,
+  secondsSinceLastChirp: number,
+  repeatSeconds: number = LOCK_CHIRP_REPEAT_SECONDS,
+): boolean {
+  if (!locked) return false;
+  if (!prevLocked) return true;
+  return secondsSinceLastChirp >= repeatSeconds;
+}
+
+export interface BounceSoundParams {
+  carrierFreq: number;
+  modulatorFreq: number;
+  modulationIndex: number; // modulator depth as a multiple of carrierFreq
+  gain: number;
+  duration: number;
+}
+
+// FM metallic thump, scaled by impact speed. Null below the
+// audibility threshold so slow brushes stay silent.
+export function bounceParams(speed: number): BounceSoundParams | null {
+  if (speed < BOUNCE_MIN_SPEED) return null;
+  const clamped = speed > BOUNCE_MAX_SPEED ? BOUNCE_MAX_SPEED : speed;
+  const carrierFreq = 70 + clamped * 3.2;
+  const fullness = speed > BOUNCE_REFERENCE_SPEED ? 1 : speed / BOUNCE_REFERENCE_SPEED;
+  return {
+    carrierFreq,
+    modulatorFreq: carrierFreq * 3.01,
+    modulationIndex: 2.2 + fullness * 1.5,
+    gain: 0.35 * fullness,
+    duration: 0.16 + (clamped / BOUNCE_MAX_SPEED) * 0.08,
+  };
+}
+
+export interface ExplosionSoundParams {
+  duration: number;
+  noiseStartFreq: number;
+  noiseEndFreq: number;
+  subFreq: number;
+  gain: number;
+  subGain: number;
+}
+
+// Filtered noise burst plus a sub-bass sine drop. Ship hits are
+// longer, lower, and louder than mine hits.
+export function explosionParams(kind: 'mine' | 'ship'): ExplosionSoundParams {
+  if (kind === 'ship') {
+    return { duration: 1.9, noiseStartFreq: 1000, noiseEndFreq: 55, subFreq: 38, gain: 0.8, subGain: 0.7 };
+  }
+  return { duration: 0.85, noiseStartFreq: 1400, noiseEndFreq: 90, subFreq: 58, gain: 0.5, subGain: 0.45 };
+}
+
+export interface NearestMineState {
+  ship: { position: Vec3 };
+  mines: readonly Mine[];
+}
+
+// Distance from the ship to the nearest active mine's bobbed center
+// (the same center collisions use), or Infinity when no mine is
+// active.
+export function nearestMineDistance(state: NearestMineState): number {
+  let best = Number.POSITIVE_INFINITY;
+  for (let i = 0; i < state.mines.length; i++) {
+    const mine = state.mines[i];
+    if (!mine || !mine.active) continue;
+    const bob = Math.sin(mine.bobPhase) * MINE_BOB_AMPLITUDE;
+    const dx = state.ship.position.x - (mine.position.x + mine.bobAxis.x * bob);
+    const dy = state.ship.position.y - (mine.position.y + mine.bobAxis.y * bob);
+    const dz = state.ship.position.z - (mine.position.z + mine.bobAxis.z * bob);
+    const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+    if (dist < best) best = dist;
+  }
+  return best;
+}
+
+export interface SirenParams {
+  intensity: number; // 0 at/beyond SIREN_FULL_DISTANCE, 1 at contact (pitch/vibrato only)
+  baseFreq: number;
+  vibratoRate: number; // Hz
+  vibratoDepth: number; // Hz of frequency wobble
+  gain: number;
+}
+
+// Vibrato-swept proximity siren. Null beyond SIREN_RANGE. Volume
+// ramps linearly from SIREN_MIN_GAIN_FRACTION of SIREN_MAX_GAIN at
+// SIREN_RANGE to full gain at SIREN_FULL_DISTANCE, then stays full.
+// Pitch/vibrato keep their pre-doubling ramp inside SIREN_FULL_DISTANCE.
+export function sirenParams(
+  distance: number,
+  range: number = SIREN_RANGE,
+  fullDistance: number = SIREN_FULL_DISTANCE,
+): SirenParams | null {
+  if (!Number.isFinite(distance) || distance > range) return null;
+  const intensity = Math.min(Math.max(1 - distance / fullDistance, 0), 1);
+  const volumeRamp = Math.min(Math.max((range - distance) / (range - fullDistance), 0), 1);
+  return {
+    intensity,
+    baseFreq: 520 + 480 * intensity,
+    vibratoRate: 5.5 + 2.5 * intensity,
+    vibratoDepth: 20 + 40 * intensity,
+    gain: SIREN_MAX_GAIN * (SIREN_MIN_GAIN_FRACTION + (1 - SIREN_MIN_GAIN_FRACTION) * volumeRamp),
+  };
+}
+
+export interface FanfareState {
+  flags: { waveCleared: boolean };
+  wave: number;
+}
+
+// Fanfare only on a real clear: the initial wave 0 -> 1 spawn also
+// sets waveCleared, but wave 1 must stay silent.
+export function shouldPlayFanfare(state: FanfareState): boolean {
+  return state.flags.waveCleared && state.wave > 1;
+}
+
+export interface FanfareTone {
+  freq: number;
+  offset: number; // seconds from fanfare start
+  duration: number;
+  gain: number;
+}
+
+// Ascending arpeggio (C5 -> E5 -> G5 -> C6, plus C7 from wave 3)
+// followed by a final chord of the last three arpeggio tones held
+// until totalDuration. Every tone ends at or before totalDuration.
+export function fanfareNotes(wave: number, totalDuration: number): FanfareTone[] {
+  const arpeggioFreqs = wave >= 3 ? [523.25, 659.25, 783.99, 1046.5, 2093] : [523.25, 659.25, 783.99, 1046.5];
+  const waveStep = Math.min(Math.max(wave - 1, 0), 4);
+  const stagger = totalDuration * 0.08 * (1 - waveStep * 0.03);
+  const noteDuration = totalDuration * 0.16;
+  const tones: FanfareTone[] = arpeggioFreqs.map((freq, i) => ({
+    freq,
+    offset: i * stagger,
+    duration: noteDuration,
+    gain: 0.15,
+  }));
+  const lastOffset = (arpeggioFreqs.length - 1) * stagger;
+  for (let i = arpeggioFreqs.length - 3; i < arpeggioFreqs.length; i++) {
+    tones.push({
+      freq: arpeggioFreqs[i]!,
+      offset: lastOffset,
+      duration: totalDuration - lastOffset,
+      gain: 0.12,
+    });
+  }
+  return tones;
+}
+
+// Growth progress of the most-grown active mine, in [0, 1], or null
+// when no mine is growing. The endpoint spawnAge === duration counts
+// as progress 1; mines past duration, inactive, or with a non-finite
+// spawnAge (the Infinity fully-grown sentinel) do not qualify.
+export function mineGrowthProgress(mines: readonly Mine[], duration: number): number | null {
+  if (duration <= 0) return null;
+  let best: number | null = null;
+  for (let i = 0; i < mines.length; i++) {
+    const mine = mines[i];
+    if (!mine || !mine.active || !Number.isFinite(mine.spawnAge) || mine.spawnAge > duration) continue;
+    const progress = Math.min(Math.max(mine.spawnAge / duration, 0), 1);
+    if (best === null || progress > best) best = progress;
+  }
+  return best;
+}
+
+export interface GrowingParams {
+  freq: number;
+  gain: number;
+}
+
+// Continuous rising voice while mines grow: pitch and gain rise
+// with growth progress, silent (gain 0) at progress 0.
+export function growingParams(progress: number): GrowingParams {
+  return { freq: 180 + 340 * progress, gain: 0.12 * progress };
+}

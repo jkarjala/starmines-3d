@@ -108,6 +108,8 @@ describe('stepSim', () => {
     expect(state.lasers.every((l) => !l.active)).toBe(true);
     expect(state.score).toBe(0);
     expect(state.time).toBe(0);
+    expect(state.flags.laserFired).toBe(false);
+    expect(state.flags.wallBounceSpeed).toBe(0);
     expect(state.faces.every((f) => f.flashAge === 0)).toBe(true);
   });
 
@@ -128,6 +130,31 @@ describe('stepSim', () => {
     expect(state.wave).toBe(1);
     expect(state.mines.filter((m) => m.active).length).toBe(5);
     expect(state.flags.waveCleared).toBe(true);
+  });
+
+  it('initial wave-1 spawn sets no spawn hold', () => {
+    const state = createSimState(DEFAULT_CONFIG);
+    expect(state.spawnHoldTimer).toBe(0);
+    stepSim(state, createInputState(), dt, DEFAULT_CONFIG);
+    expect(state.wave).toBe(1);
+    expect(state.spawnHoldTimer).toBe(0);
+  });
+
+  it('wave clear sets spawnHoldTimer to fanfareDuration', () => {
+    const state = createSimState(DEFAULT_CONFIG);
+    resetSim(state, DEFAULT_CONFIG);
+    for (const mine of state.mines) mine.active = false;
+    stepSim(state, createInputState(), dt, DEFAULT_CONFIG);
+    expect(state.wave).toBe(2);
+    expect(state.spawnHoldTimer).toBe(DEFAULT_CONFIG.fanfareDuration);
+  });
+
+  it('resetSim leaves spawnHoldTimer at 0', () => {
+    const state = createSimState(DEFAULT_CONFIG);
+    state.spawnHoldTimer = 5;
+    resetSim(state, DEFAULT_CONFIG);
+    expect(state.spawnHoldTimer).toBe(0);
+    expect(state.wave).toBe(1);
   });
 
   it('wave-clear advances wave and spawns next wave', () => {
@@ -227,6 +254,25 @@ describe('stepSim', () => {
     }
     expect(state.dying).toBe(false);
     expect(state.gameOver).toBe(true);
+  });
+
+  it('flags laserFired only on a firing step and wallBounceSpeed on a bounce', () => {
+    const state = createSimState(DEFAULT_CONFIG);
+    const input = createInputState();
+    stepSim(state, input, dt, DEFAULT_CONFIG);
+    expect(state.flags.laserFired).toBe(false);
+    expect(state.flags.wallBounceSpeed).toBe(0);
+
+    input.firing = true;
+    stepSim(state, input, dt, DEFAULT_CONFIG);
+    expect(state.flags.laserFired).toBe(true);
+
+    input.firing = false;
+    state.ship.position = { x: 39.0, y: 0, z: 0 };
+    state.ship.velocity = { x: 20, y: 0, z: 0 };
+    stepSim(state, input, dt, DEFAULT_CONFIG);
+    expect(state.flags.laserFired).toBe(false);
+    expect(state.flags.wallBounceSpeed).toBeCloseTo(20);
   });
 
   it('stepSim is a no-op (except flag clear) when gameOver', () => {

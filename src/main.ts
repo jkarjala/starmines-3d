@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import './style.css';
+import { createSoundEngine } from './audio/sound';
 import { PointerLockInput } from './input/pointerLockInput';
 import { createArenaRenderer } from './render/arena';
 import { createChaseCamera } from './render/camera';
@@ -41,10 +42,18 @@ const particleRenderer = createParticleRenderer(scene, camera);
 const pointerLockInput = new PointerLockInput();
 pointerLockInput.attach(renderer.domElement, input, config.cursorSensitivity);
 
+const sound = createSoundEngine(config);
+
 renderer.domElement.addEventListener('click', () => {
+  // AudioContext creation/resume needs a user gesture.
+  sound.ensure();
   if (!input.locked) {
     renderer.domElement.requestPointerLock();
   }
+});
+
+window.addEventListener('keydown', (event) => {
+  if (event.code === 'KeyM' && !event.repeat) sound.toggleMute();
 });
 
 // Enter restarts after game over (R is strafe-up, never restart).
@@ -220,6 +229,7 @@ function frame(now: number): void {
   if (frameDt < 0) frameDt = 0;
 
   if (input.locked) {
+    sound.ensure();
     // Aim from the pre-step pose so lasers fired in this tick's
     // stepSim travel along the current gimbal direction.
     aimShipPos.set(state.ship.position.x, state.ship.position.y, state.ship.position.z);
@@ -231,6 +241,9 @@ function frame(now: number): void {
       prevQuat.set(state.ship.orientation.x, state.ship.orientation.y, state.ship.orientation.z, state.ship.orientation.w);
       snapshotLasers();
       stepSim(state, input, config.dt, config);
+      // Per-step one-shots (laser, wall bounce, explosions) so
+      // multiple ticks in one frame do not lose events.
+      sound.step(state, input);
       accumulator -= config.dt;
     }
     targetPos.set(state.ship.position.x, state.ship.position.y, state.ship.position.z);
@@ -249,6 +262,7 @@ function frame(now: number): void {
     laserRenderer.sync(state, prevLaserPositions, prevLaserActive, 0);
   }
 
+  sound.sync(state, input);
   arenaRenderer.sync(state);
   shipRenderer.sync(renderPos, renderQuat, input, !state.dying);
   mineRenderer.sync(state);

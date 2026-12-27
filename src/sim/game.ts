@@ -1,5 +1,5 @@
 import { collideArenaSphere, computeProximity, createWallFaces } from './arena';
-import type { WallFaceState } from './arena';
+import type { BounceReport, WallFaceState } from './arena';
 import type { SimConfig } from './config';
 import { createInputState } from './input';
 import type { InputState } from './input';
@@ -19,12 +19,18 @@ export interface SimScratch {
   tmpVec: Vec3;
   tmpVec2: Vec3;
   tmpQuat: Quat;
+  bounce: BounceReport;
 }
 
 export interface StepFlags {
   shipHitMine: boolean;
   minesDestroyed: number;
   waveCleared: boolean;
+  // One-shot cues for the audio layer, reset at the top of stepSim:
+  // a laser spawned this step, and the ship's largest wall/core
+  // impact speed this step (0 when the ship did not bounce).
+  laserFired: boolean;
+  wallBounceSpeed: number;
 }
 
 // One-shot render cue recorded by collisions and consumed by the
@@ -56,6 +62,7 @@ export interface SimState {
   faces: WallFaceState[];
   score: number;
   wave: number;
+  spawnHoldTimer: number; // seconds remaining before newly spawned mines may grow (fanfare hold)
   hull: number;
   gameOver: boolean;
   dying: boolean; // ship destroyed; held at the impact point until deathTimer expires
@@ -81,17 +88,19 @@ export function createSimState(config: SimConfig): SimState {
     faces: createWallFaces(),
     score: 0,
     wave: 0,
+    spawnHoldTimer: 0,
     hull: config.startHull,
     gameOver: false,
     dying: false,
     deathTimer: 0,
     time: 0,
-    flags: { shipHitMine: false, minesDestroyed: 0, waveCleared: false },
+    flags: { shipHitMine: false, minesDestroyed: 0, waveCleared: false, laserFired: false, wallBounceSpeed: 0 },
     scratch: {
       ship: createShipScratch(),
       tmpVec: { x: 0, y: 0, z: 0 },
       tmpVec2: { x: 0, y: 0, z: 0 },
       tmpQuat: { x: 0, y: 0, z: 0, w: 1 },
+      bounce: { speed: 0 },
     },
     rng: createRng(12345),
   };
@@ -122,6 +131,7 @@ export function resetSim(state: SimState, config: SimConfig): void {
   }
   state.score = 0;
   state.wave = 1;
+  state.spawnHoldTimer = 0;
   state.hull = config.startHull;
   state.gameOver = false;
   state.dying = false;
@@ -130,6 +140,8 @@ export function resetSim(state: SimState, config: SimConfig): void {
   state.flags.shipHitMine = false;
   state.flags.minesDestroyed = 0;
   state.flags.waveCleared = false;
+  state.flags.laserFired = false;
+  state.flags.wallBounceSpeed = 0;
   for (let i = 0; i < state.faces.length; i++) {
     const face = state.faces[i];
     if (face) {
@@ -178,6 +190,8 @@ export function stepSim(state: SimState, input: InputState, dt: number, config: 
   state.flags.shipHitMine = false;
   state.flags.minesDestroyed = 0;
   state.flags.waveCleared = false;
+  state.flags.laserFired = false;
+  state.flags.wallBounceSpeed = 0;
 
   // Death sequence: hold the ship at the impact point (camera stays
   // focused on the explosion) until deathTimer expires, then respawn.
@@ -199,7 +213,9 @@ export function stepSim(state: SimState, input: InputState, dt: number, config: 
   if (state.gameOver) return;
 
   integrateShip(state.ship, input, dt, config, state.scratch.ship);
-  collideArenaSphere(state.ship.position, state.ship.velocity, config.arena.shipRadius, config.arena, state.faces);
+  state.scratch.bounce.speed = 0;
+  collideArenaSphere(state.ship.position, state.ship.velocity, config.arena.shipRadius, config.arena, state.faces, state.scratch.bounce);
+  state.flags.wallBounceSpeed = state.scratch.bounce.speed;
   updateLasers(state, input, dt, config);
   updateMines(state, dt, config);
   checkLaserMineCollisions(state, config);
@@ -220,6 +236,9 @@ export function stepSim(state: SimState, input: InputState, dt: number, config: 
     state.wave += 1;
     spawnWave(state, config);
     state.flags.waveCleared = true;
+    // Hold growth for the fanfare only on a real clear (new wave >= 2);
+    // the initial wave 0 -> 1 spawn grows immediately.
+    if (state.wave >= 2) state.spawnHoldTimer = config.fanfareDuration;
   }
 
   ageFlashes(state, dt, config);

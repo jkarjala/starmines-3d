@@ -58,6 +58,7 @@ game is published at
 | T          | Toggle auto-level (roll only) |
 | Enter      | Restart after game over       |
 | Esc        | Release pointer lock (pause)  |
+| M          | Mute / unmute sound           |
 
 The ship drifts with no passive drag. Walls and the inner core bounce elastically
 and flash; walls glow brighter as you approach them. Outer-wall bounces send an
@@ -82,3 +83,18 @@ A faint 3D sightline shows the laser path to the first point it will hit
 Destroyed mines burst into particles; a ship hit triggers a large
 explosion at the impact point, the camera holds on it for 1.5 s, and
 only then does the ship respawn.
+
+## Sound
+
+All sound is synthesized at runtime with the WebAudio API — no audio
+assets or dependencies. Thrust produces a filtered white-noise roar
+that follows your 6-DOF thrust input and ship speed; lasers drop in
+pitch, laser locks chirp, wall bounces thump with an FM metallic
+ring scaled by impact speed, explosions combine filtered noise with a
+sub-bass drop, and a vibrato siren warns when a mine is within 16
+units, rising from half volume to full by 8 units. Clearing a wave
+plays a wave-scaled ascending fanfare (arpeggio plus final chord)
+while the new mines stay frozen for 1.1 s; once the fanfare ends, a
+continuous voice rises in pitch and volume as the mines grow. Press `M` to mute.
+Audio starts on the first click / pointer
+lock (browser autoplay policy).

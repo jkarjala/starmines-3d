@@ -11,8 +11,13 @@ Neon wireframe aesthetic. Fixed-timestep simulation decoupled from rendering.
   allocations in `stepSim` hot loop (preallocated `SimState.scratch`, pools).
 - `src/input/` — DOM/pointer-lock → `InputState` only. No physics.
 - `src/render/` — reads `SimState`, updates Three.js meshes/pools. No physics.
+- `src/audio/` — zero-dependency WebAudio synthesis only. Reads
+  `SimState`/`InputState`, no Three.js, no physics. Pure effect
+  parameters live in `soundMath.ts` (Node-testable); `sound.ts` turns
+  them into oscillators/filters.
 - `src/main.ts` — fixed-step accumulator (`dt = 1/60`, frame delta clamped
-  to `0.05s`), pointer-lock pause, render sync.
+  to `0.05s`), pointer-lock pause, render sync, sound `step()` per sim
+  tick and `sync()` per frame.
 
 ## Arena
 Outer box half-extents ±40, solid inner core ±10, ship radius 1.2.
@@ -167,6 +172,56 @@ and `stepSim` respawns only when the timer expires (hull 0 then sets
 `gameOver`).
 `Enter` in `main.ts` calls `resetSim` when `gameOver`; clicking re-locks
 the pointer.
+
+## Sound
+`src/audio/sound.ts` (`createSoundEngine`) synthesizes everything from
+oscillators and one shared 2 s white-noise buffer — no assets, no
+dependencies. The `AudioContext` is created lazily on a user gesture
+(click / pointer lock, `ensure()`); without WebAudio the engine is a
+no-op. `M` toggles mute via the master gain.
+- Thrust roar (continuous, `sync()`): looped noise through a lowpass
+  filter with an 11 Hz cutoff LFO. Gain/cutoff follow
+  `thrustLevel()` — primary thrust (W/S) is full, each secondary axis
+  (strafe/vertical) adds 0.65, capped at 1 — plus a gentle ship-speed
+  term; silent while unlocked, dying, or game over.
+- Lasers (`step()`, `flags.laserFired`): square wave dropping
+  920 → 180 Hz over 0.14 s.
+- Laser lock chirps (`sync()`, `input.aimHitMine`): dual-tone sine
+  chirp (880 → 1318.5 Hz) on lock acquisition, repeated every 0.4 s
+  while held.
+- Wall-bounce thumps (`step()`, `flags.wallBounceSpeed`): FM sine
+  carrier/modulator (ratio 3.01); pitch, modulation depth, gain, and
+  duration scale with the ship's largest pre-reflection velocity
+  component reported by `collideArenaSphere`'s optional `BounceReport`
+  out-param (mine bounces report nothing). Silent below 1 u/s.
+- Explosions (`step()`, rising edge of `state.explosions` activity —
+  the particle renderer still owns consuming the events): filtered
+  noise burst plus a sub-bass sine drop; ship hits are longer (1.9 s
+  vs 0.85 s), lower, and louder than mine hits.
+- Proximity siren (continuous, `sync()`): sine with a vibrato LFO
+  when the nearest active mine's bobbed center is within 16 u
+  (`SIREN_RANGE`); volume ramps linearly from 50% of max gain at
+  16 u to full gain at 8 u (`SIREN_FULL_DISTANCE`), then stays full.
+  Base frequency (520 → 1000 Hz) and vibrato rate/depth ramp inside
+  8 u as the mine closes in.
+- Wave-clear fanfare (`step()`, `shouldPlayFanfare` — `waveCleared`
+  and wave > 1, so the initial wave-1 spawn is silent): triangle
+  arpeggio C5 → E5 → G5 → C6 (plus C7 from wave 3) with a final
+  chord of the last three tones, staggered faster on higher waves
+  and lasting exactly `config.fanfareDuration` (1.1 s). The sim
+  holds the new mines' growth for the same duration via
+  `SimState.spawnHoldTimer`, decremented in `updateMines` (both
+  normal and `dying` branches); `resetSim` and the initial spawn
+  leave the hold at 0.
+- Mine-growing voice (continuous, `sync()`): triangle oscillator
+  whose frequency (180 → 520 Hz) and gain (0 → 0.12) follow the
+  most-grown active mine's `spawnAge / mineGrowDuration`
+  (`mineGrowthProgress`); silent while unlocked, during the
+  fanfare hold, or when no mine is growing.
+All effect numbers are pure functions in `src/audio/soundMath.ts`
+(`thrustLevel`, `laserParams`, `bounceParams`, `explosionParams`,
+`sirenParams`, `nearestMineDistance`, `fanfareNotes`,
+`mineGrowthProgress`, `growingParams`, …) with colocated Vitest tests.
 
 ## Milestones
 - M1: arena, 6DoF flight, proximity glow, wall bounces, lasers.

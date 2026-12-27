@@ -187,6 +187,25 @@ describe('arena config defaults', () => {
   });
 });
 
+describe('bounce report', () => {
+  it('reports the pre-reflection speed on a bounce, 0 otherwise', () => {
+    const s = setup({ x: 39.5, y: 0, z: 0 }, { x: 20, y: 0, z: 0 });
+    const bounce = { speed: 0 };
+    collideArenaSphere(s.position, s.velocity, r, arena, s.faces, bounce);
+    expect(bounce.speed).toBe(20);
+
+    const away = setup({ x: 39.5, y: 0, z: 0 }, { x: -10, y: 0, z: 0 });
+    const noBounce = { speed: 0 };
+    collideArenaSphere(away.position, away.velocity, r, arena, away.faces, noBounce);
+    expect(noBounce.speed).toBe(0);
+
+    const corner = setup({ x: 11.0, y: 11.0, z: 0 }, { x: -10, y: -25, z: 0 });
+    const cornerBounce = { speed: 0 };
+    collideArenaSphere(corner.position, corner.velocity, r, arena, corner.faces, cornerBounce);
+    expect(cornerBounce.speed).toBe(25); // largest reflected component
+  });
+});
+
 describe('bounce resets flashAge', () => {
   it('resets a previously aged flashAge to 0 on bounce', () => {
     const s = setup({ x: 39.5, y: 0, z: 0 }, { x: 10, y: 0, z: 0 });
