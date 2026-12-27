@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { SimConfig } from '../sim/config';
 import type { SimState } from '../sim/game';
 import type { InputState } from '../sim/input';
-import { MINE_BOB_AMPLITUDE, MINE_HIT_RADIUS_SCALE } from '../sim/mines';
+import { MINE_BOB_AMPLITUDE, MINE_HIT_RADIUS_SCALE, mineCurrentRadius } from '../sim/mines';
 import type { Vec3 } from '../sim/vec3';
 import { raycastAim } from './aim';
 import type { AimResult } from './aim';
@@ -76,7 +76,7 @@ export function createSightline(scene: THREE.Scene, config: SimConfig): Sightlin
         dir.x = forward.x;
         dir.y = forward.y;
         dir.z = forward.z;
-        if (!raycastAim(origin, dir, state.mines, config.arena, hit, result)) {
+        if (!raycastAim(origin, dir, state.mines, config, hit, result)) {
           line.visible = false;
           highlight.visible = false;
           return;
@@ -108,7 +108,7 @@ export function createSightline(scene: THREE.Scene, config: SimConfig): Sightlin
           mine.position.y + mine.bobAxis.y * bob,
           mine.position.z + mine.bobAxis.z * bob,
         );
-        const r = mine.radius * MINE_HIT_RADIUS_SCALE;
+        const r = mineCurrentRadius(mine, config) * MINE_HIT_RADIUS_SCALE;
         highlight.scale.set(r, r, r);
         highlight.visible = true;
       } else {

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { WallFaceId } from './arena';
 import { DEFAULT_CONFIG } from './config';
 import { createSimState } from './game';
-import { checkLaserMineCollisions, checkShipMineCollisions, spawnWave, updateMines } from './mines';
+import { checkLaserMineCollisions, checkShipMineCollisions, mineCurrentRadius, spawnWave, updateMines } from './mines';
 import { createRng } from './rng';
 
 const dt = DEFAULT_CONFIG.dt;
@@ -32,7 +32,9 @@ describe('spawnWave', () => {
     for (let seed = 1; seed <= 20; seed++) {
       const state = stateWithWave(1, seed);
       for (const mine of activeMines(state)) {
-        expect(mine.radius).toBe(r);
+        expect(mine.radius).toBe(r); // full-size target
+        expect(mine.spawnAge).toBe(0);
+        expect(mineCurrentRadius(mine, DEFAULT_CONFIG)).toBe(DEFAULT_CONFIG.mineGrowStartRadius);
         // Inside outer box shrunk by radius+1.
         expect(Math.abs(mine.position.x)).toBeLessThanOrEqual(DEFAULT_CONFIG.arena.outerHalf.x - r - 1);
         expect(Math.abs(mine.position.y)).toBeLessThanOrEqual(DEFAULT_CONFIG.arena.outerHalf.y - r - 1);
@@ -73,6 +75,7 @@ describe('updateMines', () => {
     const mine = activeMines(state)[0];
     expect(mine).toBeDefined();
     if (!mine) return;
+    mine.spawnAge = Number.POSITIVE_INFINITY; // fully grown: drift/bob active
     const before = { ...mine.position };
     const phaseBefore = mine.bobPhase;
     updateMines(state, dt, DEFAULT_CONFIG);
@@ -80,6 +83,54 @@ describe('updateMines', () => {
     expect(mine.position.y).toBeCloseTo(before.y + mine.velocity.y * dt);
     expect(mine.position.z).toBeCloseTo(before.z + mine.velocity.z * dt);
     expect(mine.bobPhase).toBeGreaterThan(phaseBefore);
+  });
+
+  it('grows linearly from 0.1 to full size over one second, staying at spawn position', () => {
+    const state = stateWithWave(1, 3);
+    const mine = activeMines(state)[0];
+    expect(mine).toBeDefined();
+    if (!mine) return;
+    const spawn = { ...mine.position };
+    const phaseAtSpawn = mine.bobPhase;
+    expect(mineCurrentRadius(mine, DEFAULT_CONFIG)).toBeCloseTo(DEFAULT_CONFIG.mineGrowStartRadius);
+
+    for (let i = 0; i < 30; i++) updateMines(state, dt, DEFAULT_CONFIG);
+    // Half grown, still anchored at the spawn position with no bob advance.
+    expect(mineCurrentRadius(mine, DEFAULT_CONFIG)).toBeCloseTo(
+      DEFAULT_CONFIG.mineGrowStartRadius + (DEFAULT_CONFIG.mineRadius - DEFAULT_CONFIG.mineGrowStartRadius) * 0.5,
+    );
+    expect(mine.position).toEqual(spawn);
+    expect(mine.bobPhase).toBe(phaseAtSpawn);
+
+    for (let i = 0; i < 30; i++) updateMines(state, dt, DEFAULT_CONFIG);
+    expect(mineCurrentRadius(mine, DEFAULT_CONFIG)).toBe(DEFAULT_CONFIG.mineRadius);
+    expect(mine.spawnAge).toBeGreaterThanOrEqual(DEFAULT_CONFIG.mineGrowDuration);
+
+    // Fully grown: drift resumes.
+    const grown = { ...mine.position };
+    updateMines(state, dt, DEFAULT_CONFIG);
+    expect(mine.position.x).toBeCloseTo(grown.x + mine.velocity.x * dt);
+    expect(mine.position.y).toBeCloseTo(grown.y + mine.velocity.y * dt);
+    expect(mine.position.z).toBeCloseTo(grown.z + mine.velocity.z * dt);
+  });
+
+  it('growing mines use their current radius for laser hits', () => {
+    const state = createSimState(DEFAULT_CONFIG);
+    const mine = state.mines[0];
+    const laser = state.lasers[0];
+    if (!mine || !laser) return;
+    mine.active = true;
+    mine.radius = DEFAULT_CONFIG.mineRadius;
+    mine.spawnAge = 0; // current radius 0.1 -> hit radius 0.125
+    mine.position = { x: 10, y: 0, z: 0 };
+    mine.bobPhase = 0;
+    laser.active = true;
+    laser.position = { x: 10.5, y: 0, z: 0 }; // 0.5 away: inside full hit radius, outside growing one
+    laser.life = 1;
+    checkLaserMineCollisions(state, DEFAULT_CONFIG);
+    expect(laser.active).toBe(true);
+    expect(mine.active).toBe(true);
+    expect(state.score).toBe(0);
   });
 
   it('bounces elastically off outer wall and flashes the face', () => {

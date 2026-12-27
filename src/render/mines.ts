@@ -1,6 +1,7 @@
 import * as THREE from 'three';
+import type { SimConfig } from '../sim/config';
 import type { SimState } from '../sim/game';
-import { MINE_BOB_AMPLITUDE } from '../sim/mines';
+import { MINE_BOB_AMPLITUDE, mineCurrentRadius } from '../sim/mines';
 
 export interface MineRenderer {
   sync: (state: SimState) => void;
@@ -10,7 +11,11 @@ export interface MineRenderer {
 // neon edges, with short spike cones on each vertex direction.
 // Bob offset: base position + bobAxis * sin(bobPhase)
 // * MINE_BOB_AMPLITUDE, the same effective center sim collisions use.
-export function createMineRenderer(scene: THREE.Scene, poolSize: number, radius: number): MineRenderer {
+// Geometry is built at full size (config.mineRadius); each group is
+// scaled by current/full radius so spawning mines grow in place.
+export function createMineRenderer(scene: THREE.Scene, config: SimConfig): MineRenderer {
+  const poolSize = config.minePoolSize;
+  const radius = config.mineRadius;
   const hullMaterial = new THREE.MeshBasicMaterial({
     color: 0x1a0505,
     transparent: true,
@@ -74,6 +79,8 @@ export function createMineRenderer(scene: THREE.Scene, poolSize: number, radius:
         scratchAxis.set(mine.bobAxis.x, mine.bobAxis.y, mine.bobAxis.z);
         scratch.addScaledVector(scratchAxis, Math.sin(mine.bobPhase) * MINE_BOB_AMPLITUDE);
         group.position.copy(scratch);
+        const scale = radius > 0 ? mineCurrentRadius(mine, config) / radius : 1;
+        group.scale.set(scale, scale, scale);
         // Slow tumble, phase-offset per pool slot so mines do not sync up.
         group.rotation.set(state.time * 0.5 + i * 1.7, state.time * 0.7 + i * 2.3, state.time * 0.3 + i * 0.9);
       }

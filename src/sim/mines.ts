@@ -22,7 +22,8 @@ export interface Mine {
   velocity: Vec3; // slow drift, bounced off arena faces
   bobPhase: number; // radians, advances with time
   bobAxis: Vec3; // unit axis for sinusoidal offset (render/sim shared)
-  radius: number; // config.mineRadius
+  radius: number; // full size: config.mineRadius
+  spawnAge: number; // seconds since spawnWave; Infinity = fully grown (never spawned / manually placed)
 }
 
 export function createMines(poolSize: number): Mine[] {
@@ -35,9 +36,22 @@ export function createMines(poolSize: number): Mine[] {
       bobPhase: 0,
       bobAxis: { x: 0, y: 1, z: 0 },
       radius: 0,
+      spawnAge: Number.POSITIVE_INFINITY,
     });
   }
   return mines;
+}
+
+// Current radius while growing: linear from config.mineGrowStartRadius
+// at spawn to mine.radius (full size) over config.mineGrowDuration,
+// then full size. Mines with spawnAge >= duration (including the
+// Infinity sentinel for manually placed mines) are full size.
+export function mineCurrentRadius(mine: Mine, config: SimConfig): number {
+  if (config.mineGrowDuration <= 0 || mine.spawnAge >= config.mineGrowDuration) {
+    return mine.radius;
+  }
+  const t = Math.min(Math.max(mine.spawnAge / config.mineGrowDuration, 0), 1);
+  return config.mineGrowStartRadius + (mine.radius - config.mineGrowStartRadius) * t;
 }
 
 // Random unit vector from rng, written into out. Retries on a
@@ -84,7 +98,9 @@ const FALLBACK_POINTS: readonly (readonly [number, number, number])[] = [
 // activates the first `count` pool slots. Positions are rejection-
 // sampled: inside the outer box shrunk by radius+1, outside the core
 // grown by radius+2, and >=15 u from the ship. Drift speed 1-3 u/s,
-// random unit bobAxis, random bobPhase. Uses state.rng.
+// random unit bobAxis, random bobPhase. Uses state.rng. Spawned mines
+// start at spawnAge 0 and grow from mineGrowStartRadius to full size
+// over mineGrowDuration, staying at their spawn position until grown.
 export function spawnWave(state: SimState, config: SimConfig): void {
   const count = Math.min(4 + state.wave, 12);
   const radius = config.mineRadius;
@@ -141,24 +157,31 @@ export function spawnWave(state: SimState, config: SimConfig): void {
     randomUnit(mine.bobAxis, state.rng);
     mine.bobPhase = state.rng.next() * Math.PI * 2;
     mine.radius = radius;
+    mine.spawnAge = 0;
     mine.active = true;
   }
 }
 
-// Advance bobPhase, integrate drift, bounce elastically off arena
-// faces (flash on hit, via collideArenaSphere). Drift and bounce use
-// the base position; collisions use the bobbed center
+// Advance spawnAge, then (once fully grown) bobPhase, integrate drift,
+// and bounce elastically off arena faces (flash on hit, via
+// collideArenaSphere). While growing, the mine stays at its spawn
+// position: no drift, bob, or bounce. Drift and bounce use the base
+// position; collisions use the bobbed center
 // (position + bobAxis * sin(phase) * MINE_BOB_AMPLITUDE) so the
 // hitbox matches the rendered mine.
 export function updateMines(state: SimState, dt: number, config: SimConfig): void {
   for (let i = 0; i < state.mines.length; i++) {
     const mine = state.mines[i];
     if (!mine || !mine.active) continue;
+    if (mine.spawnAge < config.mineGrowDuration) {
+      mine.spawnAge += dt;
+      if (mine.spawnAge < config.mineGrowDuration) continue;
+    }
     mine.bobPhase += dt * 1.5;
     mine.position.x += mine.velocity.x * dt;
     mine.position.y += mine.velocity.y * dt;
     mine.position.z += mine.velocity.z * dt;
-    collideArenaSphere(mine.position, mine.velocity, mine.radius, config.arena, state.faces);
+    collideArenaSphere(mine.position, mine.velocity, mineCurrentRadius(mine, config), config.arena, state.faces);
   }
 }
 
@@ -186,8 +209,9 @@ function recordExplosion(state: SimState, kind: 'mine' | 'ship', x: number, y: n
 }
 
 // Laser (point) vs mine sphere at the bobbed center: distSq <
-// (mine.radius * MINE_HIT_RADIUS_SCALE)^2 deactivates both, scores,
-// and counts the kill. Mine-mine collisions ignored.
+// (current radius * MINE_HIT_RADIUS_SCALE)^2 deactivates both, scores,
+// and counts the kill. Growing mines use their current (smaller)
+// radius. Mine-mine collisions ignored.
 export function checkLaserMineCollisions(state: SimState, config: SimConfig): void {
   for (let li = 0; li < state.lasers.length; li++) {
     const laser = state.lasers[li];
@@ -199,7 +223,7 @@ export function checkLaserMineCollisions(state: SimState, config: SimConfig): vo
       const dx = laser.position.x - (mine.position.x + mine.bobAxis.x * bob);
       const dy = laser.position.y - (mine.position.y + mine.bobAxis.y * bob);
       const dz = laser.position.z - (mine.position.z + mine.bobAxis.z * bob);
-      const r = mine.radius * MINE_HIT_RADIUS_SCALE;
+      const r = mineCurrentRadius(mine, config) * MINE_HIT_RADIUS_SCALE;
       if (dx * dx + dy * dy + dz * dz < r * r) {
         laser.active = false;
         laser.life = 0;
@@ -227,7 +251,7 @@ export function checkShipMineCollisions(state: SimState, config: SimConfig): voi
     const dx = state.ship.position.x - (mine.position.x + mine.bobAxis.x * bob);
     const dy = state.ship.position.y - (mine.position.y + mine.bobAxis.y * bob);
     const dz = state.ship.position.z - (mine.position.z + mine.bobAxis.z * bob);
-    const r = shipRadius + mine.radius * MINE_HIT_RADIUS_SCALE;
+    const r = shipRadius + mineCurrentRadius(mine, config) * MINE_HIT_RADIUS_SCALE;
     if (dx * dx + dy * dy + dz * dz < r * r) {
       mine.active = false;
       // Before the velocity is zeroed below, so the burst inherits it.

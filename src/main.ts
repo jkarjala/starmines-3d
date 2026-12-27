@@ -32,7 +32,7 @@ const arenaRenderer = createArenaRenderer(scene, config);
 const coreHud = createCoreHud(scene);
 const shipRenderer = createShipRenderer(scene);
 const laserRenderer = createLaserRenderer(scene, config.laserPoolSize);
-const mineRenderer = createMineRenderer(scene, config.minePoolSize, config.mineRadius);
+const mineRenderer = createMineRenderer(scene, config);
 const chaseCamera = createChaseCamera(camera, config.arena);
 const hud = createHud();
 const sightline = createSightline(scene, config);
@@ -163,7 +163,7 @@ function updateAim(position: THREE.Vector3, orientation: THREE.Quaternion): void
   aimDirPlain.y = aimRayDir.y;
   aimDirPlain.z = aimRayDir.z;
 
-  if (raycastAim(aimOrigin, aimDirPlain, state.mines, config.arena, aimHit, aimResult)) {
+  if (raycastAim(aimOrigin, aimDirPlain, state.mines, config, aimHit, aimResult)) {
     const dx = aimHit.x - aimOrigin.x;
     const dy = aimHit.y - aimOrigin.y;
     const dz = aimHit.z - aimOrigin.z;

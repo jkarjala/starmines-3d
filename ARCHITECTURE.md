@@ -61,14 +61,21 @@ toward world-up only. Forward = local -Z.
 sinusoidal bob. `spawnWave` rejection-samples positions inside the outer
 box shrunk by radius+1, outside the core grown by radius+2, and ≥15 u
 from the ship (200 attempts, then a deterministic corridor fallback).
+Spawned mines grow in place from `mineGrowStartRadius` (0.1) to full
+size (`mineRadius` 1.6) linearly over `mineGrowDuration` (1 s):
+`spawnAge` advances in `updateMines`, which freezes drift/bob/bounce
+until full size, and `mineCurrentRadius` drives collisions, aiming,
+and the render scale (geometry built at full size, group scaled by
+current/full).
 Mines bounce elastically off arena faces via `collideArenaSphere`.
 Laser–mine is point-vs-sphere at the bobbed center
 (`position + bobAxis * sin(bobPhase) * MINE_BOB_AMPLITUDE`) with the
-visual hit radius `mine.radius * MINE_HIT_RADIUS_SCALE` (1.25×, the
-spike-tip reach): +100 score, both deactivate. Ship–mine is
-sphere–sphere (ship radius + visual mine radius) at the same bobbed
-center: first hit per step only, hull −1, mine deactivated, ship
-respawned; hull ≤ 0 sets `gameOver`. When all mines are inactive and
+visual hit radius `mineCurrentRadius * MINE_HIT_RADIUS_SCALE` (1.25×, the
+spike-tip reach; the current, growing radius while spawning): +100
+score, both deactivate. Ship–mine is sphere–sphere (ship radius +
+visual mine radius) at the same bobbed center: first hit per step
+only, hull −1, mine deactivated, ship respawned; hull ≤ 0 sets
+`gameOver`. When all mines are inactive and
 not game over, `stepSim` advances `wave` and spawns the next wave.
 `resetSim` respawns the ship and spawns wave 1; `createSimState`
 starts at wave 0 with an inactive pool (the first `stepSim` spawns

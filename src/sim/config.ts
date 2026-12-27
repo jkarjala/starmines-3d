@@ -31,6 +31,8 @@ export interface SimConfig {
   minePoolSize: number;
   explosionPoolSize: number;
   mineRadius: number;
+  mineGrowStartRadius: number; // radius at spawn; grows linearly to mineRadius
+  mineGrowDuration: number; // seconds from spawn until full size
   scorePerMine: number;
   startHull: number;
   deathDelay: number; // seconds the camera holds on the ship explosion before respawn
@@ -56,6 +58,8 @@ export const DEFAULT_CONFIG: SimConfig = {
   minePoolSize: 16,
   explosionPoolSize: 8,
   mineRadius: 1.6,
+  mineGrowStartRadius: 0.1,
+  mineGrowDuration: 1,
   scorePerMine: 100,
   startHull: 3,
   deathDelay: 1.5,

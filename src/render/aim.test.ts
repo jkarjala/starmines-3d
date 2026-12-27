@@ -5,8 +5,6 @@ import { createVec3 } from '../sim/vec3';
 import { raycastAim } from './aim';
 import type { AimResult } from './aim';
 
-const arena = DEFAULT_CONFIG.arena;
-
 function makeMine(x: number, y: number, z: number, overrides: Partial<Mine> = {}): Mine {
   return {
     active: true,
@@ -15,13 +13,14 @@ function makeMine(x: number, y: number, z: number, overrides: Partial<Mine> = {}
     bobPhase: 0,
     bobAxis: { x: 0, y: 1, z: 0 },
     radius: DEFAULT_CONFIG.mineRadius,
+    spawnAge: Number.POSITIVE_INFINITY, // fully grown
     ...overrides,
   };
 }
 
 function aim(origin: { x: number; y: number; z: number }, dir: { x: number; y: number; z: number }, mines: Mine[] = []) {
   const out = createVec3();
-  const hit = raycastAim(origin, dir, mines, arena, out);
+  const hit = raycastAim(origin, dir, mines, DEFAULT_CONFIG, out);
   return { hit, out };
 }
 
@@ -68,6 +67,14 @@ describe('raycastAim', () => {
     expect(out.z).toBeCloseTo(22);
   });
 
+  it('uses the growing radius for a just-spawned mine', () => {
+    // spawnAge 0 -> current radius 0.1, hit radius 0.125: a ray 0.5 u
+    // off-axis misses, where a full-size mine (hit radius 2.0) would hit.
+    const { hit, out } = aim({ x: 0, y: 0, z: 28 }, { x: 0, y: 0, z: -1 }, [makeMine(0.5, 0, 20, { spawnAge: 0 })]);
+    expect(hit).toBe(true);
+    expect(out).toEqual({ x: 0, y: 0, z: 10 }); // falls through to the core
+  });
+
   it('ignores inactive mines', () => {
     const { hit, out } = aim({ x: 0, y: 0, z: 28 }, { x: 0, y: 0, z: -1 }, [makeMine(0, 0, 20, { active: false })]);
     expect(hit).toBe(true);
@@ -77,9 +84,9 @@ describe('raycastAim', () => {
   it('reports the hit mine index, -1 for arena hits', () => {
     const result: AimResult = { mineIndex: 99 };
     const out = createVec3();
-    raycastAim({ x: 0, y: 0, z: 28 }, { x: 0, y: 0, z: -1 }, [makeMine(0, 0, 20), makeMine(0, 0, 15)], arena, out, result);
-    expect(result.mineIndex).toBe(0); // nearer along the ray: z=20 (t=6) beats z=15 (t=11)
-    raycastAim({ x: 0, y: 0, z: 28 }, { x: 0, y: 0, z: -1 }, [], arena, out, result);
+  raycastAim({ x: 0, y: 0, z: 28 }, { x: 0, y: 0, z: -1 }, [makeMine(0, 0, 20), makeMine(0, 0, 15)], DEFAULT_CONFIG, out, result);
+  expect(result.mineIndex).toBe(0); // nearer along the ray: z=20 (t=6) beats z=15 (t=11)
+  raycastAim({ x: 0, y: 0, z: 28 }, { x: 0, y: 0, z: -1 }, [], DEFAULT_CONFIG, out, result);
     expect(result.mineIndex).toBe(-1);
   });
 

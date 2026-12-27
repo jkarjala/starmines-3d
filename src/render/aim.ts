@@ -1,5 +1,5 @@
-import type { ArenaConfig } from '../sim/config';
-import { MINE_BOB_AMPLITUDE, MINE_HIT_RADIUS_SCALE } from '../sim/mines';
+import type { SimConfig } from '../sim/config';
+import { MINE_BOB_AMPLITUDE, MINE_HIT_RADIUS_SCALE, mineCurrentRadius } from '../sim/mines';
 import type { Mine } from '../sim/mines';
 import type { Vec3 } from '../sim/vec3';
 
@@ -36,9 +36,9 @@ function rayBox(origin: Vec3, dir: Vec3, half: Vec3, wantEntry: boolean): number
 }
 
 // Ray vs mine sphere at the bobbed center with the visual hit radius
-// (same constants as sim collision). Returns t, 0 if the origin is
-// inside the sphere, or Infinity on a miss.
-function rayMine(origin: Vec3, dir: Vec3, mine: Mine): number {
+// (same constants as sim collision, using the current growing radius).
+// Returns t, 0 if the origin is inside the sphere, or Infinity on a miss.
+function rayMine(origin: Vec3, dir: Vec3, mine: Mine, config: SimConfig): number {
   const bob = Math.sin(mine.bobPhase) * MINE_BOB_AMPLITUDE;
   const cx = mine.position.x + mine.bobAxis.x * bob;
   const cy = mine.position.y + mine.bobAxis.y * bob;
@@ -46,7 +46,7 @@ function rayMine(origin: Vec3, dir: Vec3, mine: Mine): number {
   const ocx = origin.x - cx;
   const ocy = origin.y - cy;
   const ocz = origin.z - cz;
-  const r = mine.radius * MINE_HIT_RADIUS_SCALE;
+  const r = mineCurrentRadius(mine, config) * MINE_HIT_RADIUS_SCALE;
   const b = ocx * dir.x + ocy * dir.y + ocz * dir.z;
   const c = ocx * ocx + ocy * ocy + ocz * ocz - r * r;
   const disc = b * b - c;
@@ -75,10 +75,11 @@ export function raycastAim(
   origin: Vec3,
   dir: Vec3,
   mines: readonly Mine[],
-  arena: ArenaConfig,
+  config: SimConfig,
   out: Vec3,
   result?: AimResult,
 ): boolean {
+  const arena = config.arena;
   let best = Infinity;
   let bestMine = -1;
 
@@ -91,7 +92,7 @@ export function raycastAim(
   for (let i = 0; i < mines.length; i++) {
     const mine = mines[i];
     if (!mine || !mine.active) continue;
-    const t = rayMine(origin, dir, mine);
+    const t = rayMine(origin, dir, mine, config);
     if (t < best) {
       best = t;
       bestMine = i;
