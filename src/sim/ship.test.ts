@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_CONFIG } from './config';
-import { createInputState } from './input';
+import { applyAimDelta, createInputState, rescaleAimAxis } from './input';
 import { createShipScratch, integrateShip, respawnShip, shipForward, shipRight, shipUp } from './ship';
 import type { ShipState } from './ship';
 import { createVec3 } from './vec3';
@@ -78,26 +78,80 @@ describe('ship brake', () => {
   });
 });
 
-describe('ship rotation', () => {
-  it('mouseDX > 0 yaws right (forward gains +X)', () => {
-    const ship = makeShip();
+describe('virtual cursor helpers', () => {
+  it('applyAimDelta accumulates, mouse up increases aimY, clamps to unit circle', () => {
     const input = createInputState();
-    input.mouseDX = 100;
-    step(ship, input, 1);
-    const fwd = createVec3();
-    shipForward(fwd, ship);
-    expect(fwd.x).toBeGreaterThan(0);
-    expect(fwd.z).toBeLessThan(0);
+    applyAimDelta(input, 100, -100, 0.0025);
+    expect(input.aimX).toBeCloseTo(0.25);
+    expect(input.aimY).toBeCloseTo(0.25);
+    applyAimDelta(input, 10000, 0, 0.0025);
+    expect(Math.hypot(input.aimX, input.aimY)).toBeCloseTo(1, 10);
+    expect(input.aimX).toBeGreaterThan(0.99);
   });
 
-  it('mouseDY < 0 pitches up (forward gains +Y)', () => {
+  it('rescaleAimAxis: deadzone, midpoint, and full deflection', () => {
+    expect(rescaleAimAxis(0.05)).toBe(0);
+    expect(rescaleAimAxis(-0.059)).toBe(0);
+    expect(rescaleAimAxis(0.06)).toBeCloseTo(0);
+    expect(rescaleAimAxis(0.53)).toBeCloseTo(0.5); // (0.53 - 0.06) / 0.94
+    expect(rescaleAimAxis(-0.53)).toBeCloseTo(-0.5);
+    expect(rescaleAimAxis(1)).toBe(1);
+    expect(rescaleAimAxis(-1)).toBe(-1);
+    expect(rescaleAimAxis(2)).toBe(1); // clamped
+  });
+});
+
+describe('ship rotation', () => {
+  it('aimX > 0 yaws right (forward gains +X) at yawRate', () => {
     const ship = makeShip();
     const input = createInputState();
-    input.mouseDY = -100;
+    input.aimX = 1;
     step(ship, input, 1);
     const fwd = createVec3();
     shipForward(fwd, ship);
-    expect(fwd.y).toBeGreaterThan(0);
+    expect(fwd.x).toBeCloseTo(Math.sin(DEFAULT_CONFIG.yawRate * dt));
+    expect(fwd.z).toBeCloseTo(-Math.cos(DEFAULT_CONFIG.yawRate * dt));
+  });
+
+  it('aimY > 0 pitches up (forward gains +Y) at pitchRate', () => {
+    const ship = makeShip();
+    const input = createInputState();
+    input.aimY = 1;
+    step(ship, input, 1);
+    const fwd = createVec3();
+    shipForward(fwd, ship);
+    expect(fwd.y).toBeCloseTo(Math.sin(DEFAULT_CONFIG.pitchRate * dt));
+    expect(fwd.z).toBeCloseTo(-Math.cos(DEFAULT_CONFIG.pitchRate * dt));
+  });
+
+  it('aimX = 0.53 turns at half yawRate (deadzone rescale)', () => {
+    const ship = makeShip();
+    const input = createInputState();
+    input.aimX = 0.53; // rescaled to 0.5
+    step(ship, input, 1);
+    const fwd = createVec3();
+    shipForward(fwd, ship);
+    expect(fwd.x).toBeCloseTo(Math.sin(0.5 * DEFAULT_CONFIG.yawRate * dt));
+  });
+
+  it('deadzone: |aim| < 0.06 produces no turn', () => {
+    const ship = makeShip();
+    const input = createInputState();
+    input.aimX = 0.05;
+    input.aimY = -0.05;
+    step(ship, input, 10);
+    expect(ship.orientation).toEqual({ x: 0, y: 0, z: 0, w: 1 });
+  });
+
+  it('full deflection for 1 s yaws by yawRate radians', () => {
+    const ship = makeShip();
+    const input = createInputState();
+    input.aimX = 1;
+    step(ship, input, 60);
+    const fwd = createVec3();
+    shipForward(fwd, ship);
+    expect(fwd.x).toBeCloseTo(Math.sin(DEFAULT_CONFIG.yawRate), 4);
+    expect(fwd.z).toBeCloseTo(-Math.cos(DEFAULT_CONFIG.yawRate), 4);
   });
 
   it('Q/E roll changes up vector, forward unchanged', () => {
@@ -143,13 +197,13 @@ describe('ship rotation', () => {
   it('pitch after a 90° yaw still pitches up in world space', () => {
     const ship = makeShip();
     const input = createInputState();
-    input.mouseDX = 683; // ~90° yaw right in one step
-    step(ship, input, 1);
+    input.aimX = 1;
+    step(ship, input, 43); // ~90° yaw right (43 * yawRate * dt ≈ 1.57)
     const fwdAfterYaw = createVec3();
     shipForward(fwdAfterYaw, ship);
     expect(fwdAfterYaw.x).toBeGreaterThan(0.9);
-    input.mouseDX = 0;
-    input.mouseDY = -100; // pitch up
+    input.aimX = 0;
+    input.aimY = 1; // pitch up
     step(ship, input, 1);
     const fwd = createVec3();
     shipForward(fwd, ship);
@@ -162,7 +216,7 @@ describe('ship rotation', () => {
     input.rollRight = true;
     step(ship, input, 31); // ~90° roll
     input.rollRight = false;
-    input.mouseDX = 100; // yaw right about local up (now pointing +X)
+    input.aimX = 1; // yaw right about local up (now pointing +X)
     step(ship, input, 1);
     const fwd = createVec3();
     shipForward(fwd, ship);
@@ -172,8 +226,8 @@ describe('ship rotation', () => {
   it('orientation stays unit-norm after many steps', () => {
     const ship = makeShip();
     const input = createInputState();
-    input.mouseDX = 5;
-    input.mouseDY = -3;
+    input.aimX = 0.8;
+    input.aimY = -0.6;
     input.rollRight = true;
     step(ship, input, 600);
     const norm = Math.sqrt(ship.orientation.x ** 2 + ship.orientation.y ** 2 + ship.orientation.z ** 2 + ship.orientation.w ** 2);

@@ -8,7 +8,7 @@ export const GLYPH_ADVANCE = 1.7;
 export const LINE_SPACING = 3.4;
 
 // Glyphs are narrower than they are tall so the advance leaves a gap.
-const GLYPH_WIDTH_FACTOR = 0.7;
+export const GLYPH_WIDTH_FACTOR = 0.7;
 
 export type GlyphPoint = [number, number];
 export type GlyphStroke = GlyphPoint[];
@@ -174,18 +174,22 @@ const GLYPHS: Record<string, Glyph> = {
     ],
   ],
   '6': [
+    // Single stroke: stem tip at top right, down the left side, around
+    // the bottom loop (same octagon as '8'), then back across the loop
+    // top to the left side so the loop is closed.
     [
       [0.9, 0.9],
       [0.5, 1],
       [0.15, 0.85],
       [0, 0.5],
-      [0.2, 0.15],
-      [0.55, 0],
-      [0.85, 0.15],
-      [1, 0.45],
-      [1, 0.65],
-      [0.6, 0.55],
-      [0.3, 0.55],
+      [0.15, 0.1],
+      [0.5, 0],
+      [0.85, 0.1],
+      [1, 0.25],
+      [0.85, 0.45],
+      [0.5, 0.5],
+      [0.15, 0.45],
+      [0, 0.5],
     ],
   ],
   '7': [[[0, 1], [1, 1], [0.5, 0]]],
@@ -214,18 +218,23 @@ const GLYPHS: Record<string, Glyph> = {
     ],
   ],
   '9': [
+    // Single stroke: one descending leg on the right only, up around
+    // the top loop (same octagon as '8'), then back across the loop
+    // bottom to the stem. The previous version also ran the loop's
+    // left side down to y=0.1, giving '9' a second leg and making it
+    // read as A/8/H.
     [
-      [0.1, 0.1],
-      [0, 0.5],
-      [0.15, 0.85],
-      [0.5, 1],
+      [0.85, 0],
+      [0.85, 0.55],
+      [1, 0.7],
       [0.85, 0.9],
-      [1, 0.65],
-      [0.85, 0.45],
-      [0.5, 0.5],
+      [0.5, 1],
+      [0.15, 0.9],
+      [0, 0.7],
       [0.15, 0.55],
+      [0.5, 0.5],
+      [0.85, 0.55],
     ],
-    [[0.85, 0.45], [0.85, 0]],
   ],
   '/': [[[0.85, 1], [0.15, 0]]],
   ' ': [],

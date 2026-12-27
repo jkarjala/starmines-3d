@@ -43,14 +43,14 @@ describe('stepSim', () => {
     expect(state.time).toBeCloseTo(dt);
   });
 
-  it('mouse deltas zeroed after step', () => {
+  it('virtual cursor persists after step (position, not a delta)', () => {
     const state = createSimState(DEFAULT_CONFIG);
     const input = createInputState();
-    input.mouseDX = 50;
-    input.mouseDY = -20;
+    input.aimX = 0.5;
+    input.aimY = -0.3;
     stepSim(state, input, dt, DEFAULT_CONFIG);
-    expect(input.mouseDX).toBe(0);
-    expect(input.mouseDY).toBe(0);
+    expect(input.aimX).toBe(0.5);
+    expect(input.aimY).toBe(-0.3);
   });
 
   it('flash decays exp(-6dt) on a step without a bounce', () => {
@@ -61,16 +61,19 @@ describe('stepSim', () => {
     expect(state.faces[WallFaceId.OuterPosX]?.flash).toBeCloseTo(Math.exp(-6 * dt));
   });
 
-  it('laser fired from post-rotation orientation', () => {
+  it('laser fires along input.aimDir while aimX steers the ship', () => {
     const state = createSimState(DEFAULT_CONFIG);
     const input = createInputState();
-    input.mouseDX = 100; // yaw right
+    input.aimX = 1; // yaw right
+    input.aimDir = { x: 1, y: 0, z: 0 }; // gimbal direction (main.ts)
     input.firing = true;
     stepSim(state, input, dt, DEFAULT_CONFIG);
     const laser = state.lasers[0];
     expect(laser?.active).toBe(true);
-    expect(laser?.velocity.x).toBeGreaterThan(0);
-    expect(laser?.velocity.z).toBeLessThan(0);
+    expect(laser?.velocity).toEqual({ x: 90, y: 0, z: 0 });
+    // The ship itself still rotated from the cursor (yaw right is a
+    // negative rotation about local up, so orientation.y < 0).
+    expect(state.ship.orientation.y).toBeLessThan(0);
   });
 
   it('resetSim restores spawn and clears lasers/score', () => {

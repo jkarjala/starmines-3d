@@ -52,7 +52,7 @@ game is published at
 | A / D      | Strafe left / right           |
 | R / F      | Up / down                     |
 | Q / E      | Roll left / right             |
-| Mouse      | Pitch / yaw (pointer lock)    |
+| Mouse      | Move gimbal cursor (pointer lock); ship turns proportionally toward it |
 | Left click | Fire laser                    |
 | Space      | Brake (exponential damping)   |
 | T          | Toggle auto-level (roll only) |

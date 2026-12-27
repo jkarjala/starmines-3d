@@ -4,16 +4,20 @@ import { PointerLockInput } from './input/pointerLockInput';
 import { createArenaRenderer } from './render/arena';
 import { createChaseCamera } from './render/camera';
 import { createCoreHud } from './render/coreHud';
-import { createHud } from './render/hud';
+import { createHud, reticleToNdc } from './render/hud';
 import { createLaserRenderer } from './render/lasers';
 import { createMineRenderer } from './render/mines';
 import { createScene } from './render/scene';
 import { createShipRenderer } from './render/ship';
 import { createSightline } from './render/sightline';
 import { createParticleRenderer } from './render/particles';
+import { raycastAim } from './render/aim';
+import type { AimResult } from './render/aim';
 import { DEFAULT_CONFIG } from './sim/config';
 import { createSimState, resetSim, stepSim } from './sim/game';
+import { AIM_CONE_MAX_ANGLE, MAX_LASER_RANGE } from './sim/input';
 import { createInputState } from './sim/input';
+import type { Vec3 } from './sim/vec3';
 
 const config = DEFAULT_CONFIG;
 const state = createSimState(config);
@@ -35,7 +39,7 @@ const sightline = createSightline(scene, config);
 const particleRenderer = createParticleRenderer(scene, camera);
 
 const pointerLockInput = new PointerLockInput();
-pointerLockInput.attach(renderer.domElement, input);
+pointerLockInput.attach(renderer.domElement, input, config.cursorSensitivity);
 
 renderer.domElement.addEventListener('click', () => {
   if (!input.locked) {
@@ -48,8 +52,8 @@ renderer.domElement.addEventListener('click', () => {
 window.addEventListener('keydown', (event) => {
   if (event.code === 'Enter' && state.gameOver) {
     resetSim(state, config);
-    input.mouseDX = 0;
-    input.mouseDY = 0;
+    input.aimX = 0;
+    input.aimY = 0;
     input.firing = false;
   }
 });
@@ -93,6 +97,121 @@ const renderQuat = new THREE.Quaternion().copy(prevQuat);
 // keeps travelling in the old direction and drops below the ship.
 const shipVelocity = new THREE.Vector3();
 
+// Virtual gimbal convergence: unproject the virtual cursor (aimX, aimY)
+// from the active chase camera into a 3D ray, intersect it against
+// active mines and the arena walls (clamped to MAX_LASER_RANGE), and
+// derive input.aimDir from the ship nose toward that hit point,
+// clamped to a 35° cone of ship forward. Called before stepSim (with
+// the pre-step sim pose, so lasers fired this tick use it) and again
+// after the camera update (with the interpolated render pose, so the
+// HUD reticle and aiming beam show the freshest target). Preallocated
+// scratch only.
+const aimNdc = new THREE.Vector3();
+const aimRayDir = new THREE.Vector3();
+const aimForward = new THREE.Vector3();
+const aimDesired = new THREE.Vector3();
+const aimAxis = new THREE.Vector3();
+const aimUp = new THREE.Vector3();
+const aimShipPos = new THREE.Vector3();
+const aimShipQuat = new THREE.Quaternion();
+const aimOrigin: Vec3 = { x: 0, y: 0, z: 0 };
+const aimDirPlain: Vec3 = { x: 0, y: 0, z: 0 };
+const aimHit: Vec3 = { x: 0, y: 0, z: 0 };
+const aimResult: AimResult = { mineIndex: -1 };
+const aimNdcPoint = { x: 0, y: 0 };
+
+function updateAim(position: THREE.Vector3, orientation: THREE.Quaternion): void {
+  if (!input.locked) return;
+  aimForward.set(0, 0, -1).applyQuaternion(orientation);
+  const noseX = position.x + aimForward.x * 2.0;
+  const noseY = position.y + aimForward.y * 2.0;
+  const noseZ = position.z + aimForward.z * 2.0;
+
+  // Camera not yet placed (first frame): fall back to straight ahead.
+  if (camera.position.lengthSq() < 1e-9) {
+    input.aimTargetPoint.x = noseX + aimForward.x * MAX_LASER_RANGE;
+    input.aimTargetPoint.y = noseY + aimForward.y * MAX_LASER_RANGE;
+    input.aimTargetPoint.z = noseZ + aimForward.z * MAX_LASER_RANGE;
+    input.aimHitMine = false;
+    input.aimHitMineIndex = -1;
+    input.aimDir.x = aimForward.x;
+    input.aimDir.y = aimForward.y;
+    input.aimDir.z = aimForward.z;
+    return;
+  }
+
+  // Refresh matrixWorldInverse: chaseCamera.update() moves the
+  // camera but does not update the scene graph, so unproject()
+  // would otherwise use last frame's orientation while the ray
+  // origin below uses the new position — a one-frame lag that
+  // misaligns the sightline/laser from the reticle when turning.
+  // Map the cursor through the same 35% reticle travel the HUD
+  // uses, so the ray passes through the reticle pixel.
+  camera.updateMatrixWorld();
+  reticleToNdc(input.aimX, input.aimY, window.innerWidth, window.innerHeight, aimNdcPoint);
+  aimNdc.set(aimNdcPoint.x, aimNdcPoint.y, 0.5).unproject(camera);
+  aimRayDir.subVectors(aimNdc, camera.position);
+  if (aimRayDir.lengthSq() < 1e-12) {
+    aimRayDir.copy(aimForward);
+  } else {
+    aimRayDir.normalize();
+  }
+  aimOrigin.x = camera.position.x;
+  aimOrigin.y = camera.position.y;
+  aimOrigin.z = camera.position.z;
+  aimDirPlain.x = aimRayDir.x;
+  aimDirPlain.y = aimRayDir.y;
+  aimDirPlain.z = aimRayDir.z;
+
+  if (raycastAim(aimOrigin, aimDirPlain, state.mines, config.arena, aimHit, aimResult)) {
+    const dx = aimHit.x - aimOrigin.x;
+    const dy = aimHit.y - aimOrigin.y;
+    const dz = aimHit.z - aimOrigin.z;
+    const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+    if (dist > MAX_LASER_RANGE) {
+      const s = MAX_LASER_RANGE / dist;
+      aimHit.x = aimOrigin.x + dx * s;
+      aimHit.y = aimOrigin.y + dy * s;
+      aimHit.z = aimOrigin.z + dz * s;
+    }
+    input.aimHitMine = aimResult.mineIndex >= 0;
+    input.aimHitMineIndex = aimResult.mineIndex;
+  } else {
+    aimHit.x = aimOrigin.x + aimDirPlain.x * MAX_LASER_RANGE;
+    aimHit.y = aimOrigin.y + aimDirPlain.y * MAX_LASER_RANGE;
+    aimHit.z = aimOrigin.z + aimDirPlain.z * MAX_LASER_RANGE;
+    input.aimHitMine = false;
+    input.aimHitMineIndex = -1;
+  }
+  input.aimTargetPoint.x = aimHit.x;
+  input.aimTargetPoint.y = aimHit.y;
+  input.aimTargetPoint.z = aimHit.z;
+
+  // Nose -> target, clamped to the forward cone.
+  aimDesired.set(aimHit.x - noseX, aimHit.y - noseY, aimHit.z - noseZ);
+  if (aimDesired.lengthSq() < 1e-12) {
+    aimDesired.copy(aimForward);
+  } else {
+    aimDesired.normalize();
+    const angle = aimForward.angleTo(aimDesired);
+    if (angle > AIM_CONE_MAX_ANGLE) {
+      aimAxis.crossVectors(aimForward, aimDesired);
+      if (aimAxis.lengthSq() < 1e-12) {
+        aimUp.set(0, 1, 0).applyQuaternion(orientation);
+        aimAxis.crossVectors(aimForward, aimUp);
+        if (aimAxis.lengthSq() < 1e-12) aimAxis.set(1, 0, 0);
+      }
+      aimAxis.normalize();
+      // Rotating desired by -(excess) about forward x desired moves it
+      // toward forward (see sign check: +rotation moves it away).
+      aimDesired.applyAxisAngle(aimAxis, -(angle - AIM_CONE_MAX_ANGLE));
+    }
+  }
+  input.aimDir.x = aimDesired.x;
+  input.aimDir.y = aimDesired.y;
+  input.aimDir.z = aimDesired.z;
+}
+
 function frame(now: number): void {
   requestAnimationFrame(frame);
   let frameDt = (now - lastTime) / 1000;
@@ -101,6 +220,11 @@ function frame(now: number): void {
   if (frameDt < 0) frameDt = 0;
 
   if (input.locked) {
+    // Aim from the pre-step pose so lasers fired in this tick's
+    // stepSim travel along the current gimbal direction.
+    aimShipPos.set(state.ship.position.x, state.ship.position.y, state.ship.position.z);
+    aimShipQuat.set(state.ship.orientation.x, state.ship.orientation.y, state.ship.orientation.z, state.ship.orientation.w);
+    updateAim(aimShipPos, aimShipQuat);
     accumulator += frameDt;
     while (accumulator >= config.dt) {
       prevPos.set(state.ship.position.x, state.ship.position.y, state.ship.position.z);
@@ -130,6 +254,7 @@ function frame(now: number): void {
   mineRenderer.sync(state);
   shipVelocity.set(state.ship.velocity.x, state.ship.velocity.y, state.ship.velocity.z);
   chaseCamera.update(renderPos, renderQuat, shipVelocity, frameDt);
+  if (input.locked) updateAim(renderPos, renderQuat);
   hud.sync(state, input);
   coreHud.sync(state);
   sightline.sync(renderPos, renderQuat, state, input);

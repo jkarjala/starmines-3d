@@ -16,7 +16,7 @@ export interface SimConfig {
   yawRate: number;
   rollRate: number;
   brakeLambda: number;
-  mouseSensitivity: number;
+  cursorSensitivity: number;
   autoLevelRate: number;
   fireInterval: number;
   laserSpeed: number;
@@ -41,7 +41,7 @@ export const DEFAULT_CONFIG: SimConfig = {
   yawRate: 2.2,
   rollRate: 3.0,
   brakeLambda: 4.0,
-  mouseSensitivity: 0.0023,
+  cursorSensitivity: 0.0025,
   autoLevelRate: 2.0,
   fireInterval: 0.125,
   laserSpeed: 90,

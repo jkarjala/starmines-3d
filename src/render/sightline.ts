@@ -11,17 +11,17 @@ export interface Sightline {
   sync: (position: THREE.Vector3, orientation: THREE.Quaternion, state: SimState, input: InputState) => void;
 }
 
-// Permanent faint 3D sightline along the laser path: a line from the
-// ship nose along forward to the first hit (arena or mine), using the
-// interpolated render pose (the same pose the ship mesh and camera
-// use) so the line stays attached to the rendered nose between sim
-// ticks. Using the latest sim pose instead would hold the line frozen
-// for several render frames at high refresh rates while the ship
-// glides, then jump it by a full tick of travel — the line detaches
-// from the nose and strobes into apparent parallel copies.
-// When the line hits a mine, the line brightens in mine red and a
-// wireframe sphere at the mine's bobbed center (hit radius) highlights
-// the target. Visible whenever pointer-locked, firing or not.
+// 3D aiming laser: a line from the ship nose (interpolated render
+// pose, the same pose as the ship mesh and camera) directly to
+// input.aimTargetPoint — the point the chase-camera ray hit, computed
+// in main.ts. The HUD reticle, this beam, and fired laser bolts
+// (input.aimDir) therefore converge on the exact same 3D spot.
+// When the camera ray hits a mine, the line brightens in mine red and
+// a wireframe sphere at the mine's bobbed center (hit radius)
+// highlights the target. Hidden by default: shown only while
+// input.showSightline is set (debug toggle, key L), and only when
+// pointer-locked. Falls back to a forward raycast if aimTargetPoint
+// was never computed (e.g. first frame before main.ts runs updateAim).
 export function createSightline(scene: THREE.Scene, config: SimConfig): Sightline {
   const lineGeometry = new THREE.BufferGeometry();
   const linePositions = new Float32Array(6);
@@ -35,6 +35,7 @@ export function createSightline(scene: THREE.Scene, config: SimConfig): Sightlin
   const line = new THREE.Line(lineGeometry, lineMaterial);
   line.frustumCulled = false;
   line.renderOrder = 10;
+  line.visible = false; // hidden by default; L toggles input.showSightline
   scene.add(line);
 
   const highlightGeometry = new THREE.SphereGeometry(1, 12, 8);
@@ -59,7 +60,7 @@ export function createSightline(scene: THREE.Scene, config: SimConfig): Sightlin
 
   return {
     sync(position: THREE.Vector3, orientation: THREE.Quaternion, state: SimState, input: InputState): void {
-      if (!input.locked || state.dying) {
+      if (!input.showSightline || !input.locked || state.dying) {
         line.visible = false;
         highlight.visible = false;
         return;
@@ -68,14 +69,23 @@ export function createSightline(scene: THREE.Scene, config: SimConfig): Sightlin
       origin.x = position.x + forward.x * 2.0;
       origin.y = position.y + forward.y * 2.0;
       origin.z = position.z + forward.z * 2.0;
-      dir.x = forward.x;
-      dir.y = forward.y;
-      dir.z = forward.z;
 
-      if (!raycastAim(origin, dir, state.mines, config.arena, hit, result)) {
-        line.visible = false;
-        highlight.visible = false;
-        return;
+      let hitMineIndex = input.aimHitMineIndex;
+      if (input.aimTargetPoint.x === 0 && input.aimTargetPoint.y === 0 && input.aimTargetPoint.z === 0) {
+        // No convergence point yet: raycast along forward from the nose.
+        dir.x = forward.x;
+        dir.y = forward.y;
+        dir.z = forward.z;
+        if (!raycastAim(origin, dir, state.mines, config.arena, hit, result)) {
+          line.visible = false;
+          highlight.visible = false;
+          return;
+        }
+        hitMineIndex = result.mineIndex;
+      } else {
+        hit.x = input.aimTargetPoint.x;
+        hit.y = input.aimTargetPoint.y;
+        hit.z = input.aimTargetPoint.z;
       }
 
       linePositions[0] = origin.x;
@@ -88,7 +98,7 @@ export function createSightline(scene: THREE.Scene, config: SimConfig): Sightlin
       if (lineAttr) lineAttr.needsUpdate = true;
       line.visible = true;
 
-      const mine = result.mineIndex >= 0 ? state.mines[result.mineIndex] : undefined;
+      const mine = hitMineIndex >= 0 ? state.mines[hitMineIndex] : undefined;
       if (mine && mine.active) {
         lineMaterial.color.setHex(0xff2244);
         lineMaterial.opacity = 0.85;

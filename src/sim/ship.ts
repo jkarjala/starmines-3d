@@ -1,4 +1,5 @@
 import type { SimConfig } from './config';
+import { rescaleAimAxis } from './input';
 import type { InputState } from './input';
 import { quatIdentity, quatMultiply, quatNormalize, quatRotateVec, quatSetAxisAngle } from './quat';
 import type { Quat } from './quat';
@@ -68,14 +69,21 @@ export function integrateShip(
   config: SimConfig,
   scratch: ShipScratch,
 ): void {
-  // (1) Mouse pitch / yaw as local rotations. applyLocalRotation right-multiplies
-  // (q * delta), so the delta axis must be the *local* axis: rotating it into
-  // world space first would apply the rotation about q * axis (double-rotated).
-  if (input.mouseDY !== 0) {
-    applyLocalRotation(ship, scratch, AXIS_RIGHT, -input.mouseDY * config.mouseSensitivity);
+  // (1) Proportional pitch / yaw from the virtual gimbal cursor.
+  // Deadzone + rescale [0.06..1] -> [0..1] per axis, then turn at a
+  // rate proportional to the rescaled offset. applyLocalRotation
+  // right-multiplies (q * delta), so the delta axis must be the
+  // *local* axis: rotating it into world space first would apply the
+  // rotation about q * axis (double-rotated). Positive aimX (mouse
+  // right) yaws right (negative angle about local up); positive aimY
+  // (mouse up) pitches up (positive angle about local right).
+  const yaw = rescaleAimAxis(input.aimX);
+  if (yaw !== 0) {
+    applyLocalRotation(ship, scratch, AXIS_UP, -yaw * config.yawRate * dt);
   }
-  if (input.mouseDX !== 0) {
-    applyLocalRotation(ship, scratch, AXIS_UP, -input.mouseDX * config.mouseSensitivity);
+  const pitch = rescaleAimAxis(input.aimY);
+  if (pitch !== 0) {
+    applyLocalRotation(ship, scratch, AXIS_RIGHT, pitch * config.pitchRate * dt);
   }
 
   // (2) Q/E roll around local forward.

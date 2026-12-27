@@ -3,7 +3,7 @@ import type { InputState } from './input';
 import type { SimState } from './game';
 import { laserHitsArena } from './arena';
 import { shipForward } from './ship';
-import { vec3Add, vec3Scale } from './vec3';
+import { vec3Add, vec3Copy, vec3Normalize, vec3Scale } from './vec3';
 
 export interface Laser {
   active: boolean;
@@ -50,7 +50,11 @@ export function updateLasers(
     }
   }
 
-  // Spawn from the first inactive slot at the nose.
+  // Spawn from the first inactive slot at the nose, travelling along
+  // the gimbal aim direction (input.aimDir, computed in main.ts from
+  // the chase-camera ray and clamped to a 35° cone of ship forward)
+  // instead of ship forward, so bolts converge on the HUD reticle.
+  // Falls back to ship forward if aimDir is degenerate.
   if (input.firing && state.ship.fireCooldown <= 0) {
     for (let i = 0; i < state.lasers.length; i++) {
       const laser = state.lasers[i];
@@ -58,7 +62,10 @@ export function updateLasers(
       shipForward(state.scratch.tmpVec, state.ship);
       vec3Scale(state.scratch.tmpVec2, state.scratch.tmpVec, 2.0);
       vec3Add(laser.position, state.ship.position, state.scratch.tmpVec2);
-      vec3Scale(laser.velocity, state.scratch.tmpVec, config.laserSpeed);
+      if (!vec3Normalize(state.scratch.tmpVec2, input.aimDir)) {
+        vec3Copy(state.scratch.tmpVec2, state.scratch.tmpVec);
+      }
+      vec3Scale(laser.velocity, state.scratch.tmpVec2, config.laserSpeed);
       laser.life = config.laserLife;
       laser.active = true;
       state.ship.fireCooldown = config.fireInterval;

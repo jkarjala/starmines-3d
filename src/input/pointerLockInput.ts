@@ -1,12 +1,15 @@
+import { applyAimDelta, CURSOR_SENSITIVITY } from '../sim/input';
 import type { InputState } from '../sim/input';
 
 export class PointerLockInput {
   private canvas: HTMLCanvasElement | null = null;
   private input: InputState | null = null;
+  private cursorSensitivity: number = CURSOR_SENSITIVITY;
 
-  attach(canvas: HTMLCanvasElement, input: InputState): void {
+  attach(canvas: HTMLCanvasElement, input: InputState, cursorSensitivity: number = CURSOR_SENSITIVITY): void {
     this.canvas = canvas;
     this.input = input;
+    this.cursorSensitivity = cursorSensitivity;
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
     document.addEventListener('mousemove', this.onMouseMove);
@@ -43,6 +46,10 @@ export class PointerLockInput {
       case 'KeyT':
         if (!event.repeat) input.autoLevel = !input.autoLevel;
         break;
+      case 'KeyL':
+        // Debug toggle for the 3D laser sight (hidden by default).
+        if (!event.repeat) input.showSightline = !input.showSightline;
+        break;
       default: break;
     }
   };
@@ -67,8 +74,7 @@ export class PointerLockInput {
   private onMouseMove = (event: MouseEvent): void => {
     const input = this.input;
     if (!input || !document.pointerLockElement) return;
-    input.mouseDX += event.movementX;
-    input.mouseDY += event.movementY;
+    applyAimDelta(input, event.movementX, event.movementY, this.cursorSensitivity);
   };
 
   private onMouseDown = (event: MouseEvent): void => {
@@ -82,6 +88,10 @@ export class PointerLockInput {
   private onPointerLockChange = (): void => {
     if (!this.input) return;
     this.input.locked = document.pointerLockElement !== null;
+    // Center the virtual cursor on every lock transition so a stale
+    // offset never steers the ship on (re-)lock or after unlock.
+    this.input.aimX = 0;
+    this.input.aimY = 0;
     if (!this.input.locked) this.input.firing = false;
   };
 }

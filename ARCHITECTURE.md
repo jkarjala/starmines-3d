@@ -22,7 +22,13 @@ smoothstep over 12 u warning range from ship surface. 12 faces total.
 
 ## Flight
 Local-axis thrust (W/S 30, strafe/up 22 u/s²), no passive drag.
-Pitch/yaw 2.2 rad/s, roll 3.0 rad/s, mouse 0.0023 rad/px.
+Pitch/yaw 2.2 rad/s, roll 3.0 rad/s. Steering is a virtual gimbal
+cursor (`InputState.aimX`/`aimY` in `[-1, 1]`, unit-circle clamped,
+`cursorSensitivity` 0.0025 px⁻¹ in `src/sim/input.ts`): mouse motion
+moves the cursor, and the ship turns proportionally to its offset
+(`aimX` → yaw, `aimY` → pitch), with a 0.06 deadzone rescaled to
+`[0, 1]`. The cursor persists across sim steps (it is a position, not
+a per-frame delta) and resets on pointer-lock change.
 Space brake: `v *= exp(-4·dt)`. Auto-level (T, off by default) damps roll
 toward world-up only. Forward = local -Z.
 
@@ -59,7 +65,8 @@ the hull line as one miniature ship icon (`buildShipSegments`) per hull
 point — icons disappear one by one as hull drops. One shared geometry
 per line is reused by every face and rebuilt only when that line's
 value changes; text/icons are offset +0.1 along the face normal. The DOM
-HUD is reduced to pause/game-over overlays and the controls hint.
+HUD is pause/game-over overlays, the controls hint, and the gimbal
+cursor reticle/nose dot (see Aiming below).
 Pooled ship/laser/mine meshes (mines: spiky wireframe icosahedra, slow
 tumble from `state.time`). Chase camera 7 u back / 3.2 u up,
 smooth-damped `1 - exp(-8·dt)`, with a velocity lead of `v/8` on the
@@ -71,17 +78,31 @@ the offset can point outward when the ship is against a wall. The camera rolls w
 `camera.up` is set to the ship's local up before `lookAt` (Three's
 `lookAt` reads `camera.up`, it takes no up parameter), so the camera's
 right axis stays parallel to the ship's right axis and the wings remain
-horizontal on screen at any roll. DOM HUD reduced to pause/game-over
-overlays and the controls hint; score/wave are shown as 3D text and
+horizontal on screen at any roll. DOM HUD is pause/game-over
+overlays, the controls hint, and the gimbal reticle/nose dot; score/wave are shown as 3D text and
 hull as ship icons on the inner core walls (see above).
-There is no DOM crosshair. A permanent faint 3D sightline
-(`src/render/sightline.ts`) draws the laser line (nose + forward, using
-the interpolated render pose — the same pose as the ship mesh and
+Aiming converges in 3D (`updateAim` in `src/main.ts`): the virtual
+cursor is converted to NDC via `reticleToNdc` (`src/render/hud.ts`,
+the same 35%-of-min-dimension travel the DOM reticle uses — not
+full NDC) and unprojected from the chase camera (after
+`camera.updateMatrixWorld()`, since `chaseCamera.update` does not
+refresh `matrixWorldInverse`) into a ray, intersected
+against active mines and the arena walls (clamped to 108 u, the max
+laser range), and `InputState.aimDir` is set from the ship nose toward
+that hit point, clamped to a 35° cone of ship forward. Lasers fire
+along `aimDir` (`src/sim/lasers.ts`), so the HUD reticle, the 3D
+sightline, and fired bolts all converge on the same spot. The DOM HUD
+(`src/render/hud.ts`) shows a fixed center-screen nose dot plus a neon
+circular reticle at the cursor offset (up to 35% of the smaller
+viewport dimension), turning red on a mine hit. The 3D sightline
+(`src/render/sightline.ts`) draws the laser line from the nose
+(interpolated render pose — the same pose as the ship mesh and
 camera, so it stays attached to the rendered nose between sim ticks)
-from nose to first hit against the arena and bobbed mines whenever
-pointer-locked; when the line hits a mine it brightens in mine red and
-a wireframe sphere at the mine's bobbed center (hit radius) highlights
-the target. Laser bolts are likewise interpolated between the previous
+to `aimTargetPoint` when pointer-locked; it is hidden by default and
+toggled for debugging with key L (`InputState.showSightline`, not
+listed in on-screen controls). When the line hits a
+mine it brightens in mine red and a wireframe sphere at the mine's
+bobbed center (hit radius) highlights the target. Laser bolts are likewise interpolated between the previous
 and current sim tick (`src/render/lasers.ts`, previous positions
 snapshotted in `main.ts` before each step): holding them at the latest
 tick would freeze them for several render frames at high refresh

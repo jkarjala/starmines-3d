@@ -161,8 +161,6 @@ export function stepSim(state: SimState, input: InputState, dt: number, config: 
       if (state.hull <= 0) state.gameOver = true;
     }
     state.time += dt;
-    input.mouseDX = 0;
-    input.mouseDY = 0;
     return;
   }
 
@@ -200,8 +198,8 @@ export function stepSim(state: SimState, input: InputState, dt: number, config: 
 
   computeProximity(state.ship.position, config.arena.shipRadius, config.arena, state.faces);
   state.time += dt;
-  input.mouseDX = 0;
-  input.mouseDY = 0;
+  // The virtual cursor (aimX/aimY) persists across steps: it is a
+  // position, not a per-frame delta, so it is not cleared here.
 }
 
 // Re-exported for convenience in tests / main wiring.

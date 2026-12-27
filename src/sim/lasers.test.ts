@@ -20,6 +20,57 @@ describe('updateLasers', () => {
     expect(state.ship.fireCooldown).toBeCloseTo(DEFAULT_CONFIG.fireInterval);
   });
 
+  it('fires along input.aimDir, not ship forward, from the nose', () => {
+    const state = createSimState(DEFAULT_CONFIG);
+    const input = createInputState();
+    input.aimDir = { x: 1, y: 0, z: 0 };
+    input.firing = true;
+    updateLasers(state, input, dt, DEFAULT_CONFIG);
+    const laser = state.lasers[0];
+    expect(laser?.active).toBe(true);
+    expect(laser?.position).toEqual({ x: 0, y: 0, z: 26 }); // nose, as before
+    expect(laser?.velocity).toEqual({ x: 90, y: 0, z: 0 });
+  });
+
+  it('aimDir is normalized before scaling by laserSpeed', () => {
+    const state = createSimState(DEFAULT_CONFIG);
+    const input = createInputState();
+    input.aimDir = { x: 0.6, y: 0.8, z: 0 };
+    input.firing = true;
+    updateLasers(state, input, dt, DEFAULT_CONFIG);
+    expect(state.lasers[0]?.velocity).toEqual({ x: 54, y: 72, z: 0 });
+
+    const state2 = createSimState(DEFAULT_CONFIG);
+    const input2 = createInputState();
+    input2.aimDir = { x: 0, y: 2, z: 0 }; // non-unit
+    input2.firing = true;
+    updateLasers(state2, input2, dt, DEFAULT_CONFIG);
+    expect(state2.lasers[0]?.velocity).toEqual({ x: 0, y: 90, z: 0 });
+  });
+
+  it('degenerate aimDir falls back to ship forward', () => {
+    const state = createSimState(DEFAULT_CONFIG);
+    const input = createInputState();
+    input.aimDir = { x: 0, y: 0, z: 0 };
+    input.firing = true;
+    updateLasers(state, input, dt, DEFAULT_CONFIG);
+    expect(state.lasers[0]?.velocity).toEqual({ x: 0, y: 0, z: -90 });
+  });
+
+  it('aimDir wins over a rotated ship forward; nose follows orientation', () => {
+    const state = createSimState(DEFAULT_CONFIG);
+    // +90° yaw about Y: ship forward becomes -X, nose is at (-2, 0, 28).
+    state.ship.orientation = { x: 0, y: Math.SQRT1_2, z: 0, w: Math.SQRT1_2 };
+    const input = createInputState();
+    input.aimDir = { x: 0, y: 0, z: -1 };
+    input.firing = true;
+    updateLasers(state, input, dt, DEFAULT_CONFIG);
+    expect(state.lasers[0]?.position.x).toBeCloseTo(-2);
+    expect(state.lasers[0]?.position.y).toBeCloseTo(0);
+    expect(state.lasers[0]?.position.z).toBeCloseTo(28);
+    expect(state.lasers[0]?.velocity).toEqual({ x: 0, y: 0, z: -90 });
+  });
+
   it('cooldown blocks second shot, then allows after interval', () => {
     const state = createSimState(DEFAULT_CONFIG);
     // Fire along x=20 so lasers stay in the corridor (no core despawn).

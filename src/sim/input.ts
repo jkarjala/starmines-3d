@@ -1,3 +1,21 @@
+import type { Vec3 } from './vec3';
+
+// Virtual gimbal cursor: normalized screen-space offset in [-1, 1] on
+// each axis, clamped to the unit circle. Mouse movement accumulates
+// into it (see pointerLockInput); ship steering is proportional to it.
+export const CURSOR_SENSITIVITY = 0.0025; // cursor units per pixel
+
+// |aim| below this (per axis) produces zero turn rate, so flying
+// straight is effortless. Values in [deadzone, 1] rescale to [0, 1].
+export const AIM_DEADZONE = 0.06;
+
+// Max angle between ship forward and the gimbal aim direction. Lasers
+// always fire forward within this cone (enforced in main.ts).
+export const AIM_CONE_MAX_ANGLE = (35 * Math.PI) / 180;
+
+// Max laser travel: laserLife * laserSpeed (1.2 s * 90 u/s).
+export const MAX_LASER_RANGE = 108;
+
 export interface InputState {
   forward: boolean;
   back: boolean;
@@ -10,8 +28,24 @@ export interface InputState {
   brake: boolean;
   firing: boolean;
   autoLevel: boolean;
-  mouseDX: number;
-  mouseDY: number;
+  // Debug-only: 3D laser sight visibility. Hidden by default,
+  // toggled with L (deliberately not shown in on-screen controls).
+  showSightline: boolean;
+  // Virtual cursor, [-1, 1] each axis, length <= 1. Positive aimX is
+  // right, positive aimY is up (mouse up increases aimY).
+  aimX: number;
+  aimY: number;
+  // World-space unit direction lasers fire along, computed in main.ts
+  // from the chase-camera ray toward aimTargetPoint and clamped to a
+  // 35° cone of ship forward. Defaults to ship forward (-Z).
+  aimDir: Vec3;
+  // World-space point the camera ray hit (mine or arena wall, clamped
+  // to MAX_LASER_RANGE). The HUD reticle, the 3D aiming beam, and
+  // aimDir all converge on this point.
+  aimTargetPoint: Vec3;
+  // Whether the camera ray hit a mine (and which pool slot, -1 = none).
+  aimHitMine: boolean;
+  aimHitMineIndex: number;
   locked: boolean;
 }
 
@@ -28,8 +62,13 @@ export function createInputState(): InputState {
     brake: false,
     firing: false,
     autoLevel: false,
-    mouseDX: 0,
-    mouseDY: 0,
+    showSightline: false,
+    aimX: 0,
+    aimY: 0,
+    aimDir: { x: 0, y: 0, z: -1 },
+    aimTargetPoint: { x: 0, y: 0, z: 0 },
+    aimHitMine: false,
+    aimHitMineIndex: -1,
     locked: false,
   };
 }
@@ -46,7 +85,41 @@ export function resetInputState(input: InputState): void {
   input.brake = false;
   input.firing = false;
   input.autoLevel = false;
-  input.mouseDX = 0;
-  input.mouseDY = 0;
+  input.showSightline = false;
+  input.aimX = 0;
+  input.aimY = 0;
+  input.aimDir.x = 0;
+  input.aimDir.y = 0;
+  input.aimDir.z = -1;
+  input.aimTargetPoint.x = 0;
+  input.aimTargetPoint.y = 0;
+  input.aimTargetPoint.z = 0;
+  input.aimHitMine = false;
+  input.aimHitMineIndex = -1;
   input.locked = false;
+}
+
+// Accumulate one mouse movement into the virtual cursor and clamp the
+// result to the unit circle (length <= 1). Mouse up (negative dy)
+// increases aimY.
+export function applyAimDelta(input: InputState, dx: number, dy: number, sensitivity: number): void {
+  input.aimX += dx * sensitivity;
+  input.aimY -= dy * sensitivity;
+  const lenSq = input.aimX * input.aimX + input.aimY * input.aimY;
+  if (lenSq > 1) {
+    const len = Math.sqrt(lenSq);
+    input.aimX /= len;
+    input.aimY /= len;
+  }
+}
+
+// Deadzone + rescale for one cursor axis: |v| < deadzone -> 0,
+// otherwise sign * (|v| - deadzone) / (1 - deadzone), clamped to
+// [-1, 1]. At |v| = 1 the result is exactly +/-1.
+export function rescaleAimAxis(value: number, deadzone: number = AIM_DEADZONE): number {
+  const abs = Math.abs(value);
+  if (abs < deadzone) return 0;
+  const scaled = (abs - deadzone) / (1 - deadzone);
+  const clamped = scaled > 1 ? 1 : scaled;
+  return value < 0 ? -clamped : clamped;
 }

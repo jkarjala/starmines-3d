@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { GLYPH_ADVANCE, GLYPH_HEIGHT, buildShipSegments, buildTextSegments } from './vectorFont';
+import {
+  GLYPH_ADVANCE,
+  GLYPH_HEIGHT,
+  GLYPH_WIDTH_FACTOR,
+  buildShipSegments,
+  buildTextSegments,
+} from './vectorFont';
 
 const CHARSET = 'SCOREWAVHUL0123456789/';
 
@@ -45,6 +51,61 @@ describe('buildTextSegments', () => {
     expect(buildTextSegments(' ', GLYPH_HEIGHT, GLYPH_ADVANCE)).toEqual([]);
   });
 
+});
+
+// Decode a single glyph's segments back to unit-cell coordinates
+// (x: 0-1 left to right, y: 0-1 bottom to top), as authored in GLYPHS.
+function decodeGlyph(ch: string): { x: number; y: number }[][] {
+  const glyphWidth = GLYPH_HEIGHT * GLYPH_WIDTH_FACTOR;
+  const originX = -glyphWidth / 2;
+  const segments = buildTextSegments(ch, GLYPH_HEIGHT, GLYPH_ADVANCE);
+  const pairs: { x: number; y: number }[][] = [];
+  for (let i = 0; i + 3 < segments.length; i += 4) {
+    pairs.push([
+      { x: ((segments[i] ?? 0) - originX) / glyphWidth, y: (segments[i + 1] ?? 0) / GLYPH_HEIGHT + 0.5 },
+      { x: ((segments[i + 2] ?? 0) - originX) / glyphWidth, y: (segments[i + 3] ?? 0) / GLYPH_HEIGHT + 0.5 },
+    ]);
+  }
+  return pairs;
+}
+
+describe('digit glyph readability', () => {
+  it('gives 9 a single descending leg on the right', () => {
+    // Regression: 9 used to run the loop's left side down to y=0.1 as
+    // well as the right stem, so it read as A/8/H. Below the loop
+    // (y < 0.4) every endpoint must stay on the right half.
+    for (const pair of decodeGlyph('9')) {
+      for (const p of pair) {
+        if (p.y < 0.4) expect(p.x, `9 endpoint ${JSON.stringify(p)}`).toBeGreaterThanOrEqual(0.6);
+      }
+    }
+  });
+
+  it('closes the 6 loop across its full width', () => {
+    // The loop-top edge must span from the left edge to the middle,
+    // not stop short at x=0.3 leaving the loop open.
+    const spans = decodeGlyph('6').some(
+      ([a, b]) =>
+        a &&
+        b &&
+        a.y >= 0.4 &&
+        a.y <= 0.6 &&
+        b.y >= 0.4 &&
+        b.y <= 0.6 &&
+        Math.min(a.x, b.x) <= 0.15 &&
+        Math.max(a.x, b.x) >= 0.5,
+    );
+    expect(spans).toBe(true);
+  });
+
+  it('keeps every digit distinct from the others', () => {
+    const seen = new Map<string, string>();
+    for (const ch of '0123456789') {
+      const key = JSON.stringify(buildTextSegments(ch, GLYPH_HEIGHT, GLYPH_ADVANCE));
+      expect(seen.has(key), `digit ${ch} duplicates ${seen.get(key)}`).toBe(false);
+      seen.set(key, ch);
+    }
+  });
 });
 
 describe('buildShipSegments', () => {
