@@ -8,12 +8,17 @@ import { raycastAim } from './aim';
 import type { AimResult } from './aim';
 
 export interface Sightline {
-  sync: (state: SimState, input: InputState) => void;
+  sync: (position: THREE.Vector3, orientation: THREE.Quaternion, state: SimState, input: InputState) => void;
 }
 
 // Permanent faint 3D sightline along the laser path: a line from the
 // ship nose along forward to the first hit (arena or mine), using the
-// latest sim pose so it matches the shots.
+// interpolated render pose (the same pose the ship mesh and camera
+// use) so the line stays attached to the rendered nose between sim
+// ticks. Using the latest sim pose instead would hold the line frozen
+// for several render frames at high refresh rates while the ship
+// glides, then jump it by a full tick of travel — the line detaches
+// from the nose and strobes into apparent parallel copies.
 // When the line hits a mine, the line brightens in mine red and a
 // wireframe sphere at the mine's bobbed center (hit radius) highlights
 // the target. Visible whenever pointer-locked, firing or not.
@@ -46,7 +51,6 @@ export function createSightline(scene: THREE.Scene, config: SimConfig): Sightlin
   scene.add(highlight);
 
   // Preallocated scratch (no hot-loop allocations).
-  const shipQuat = new THREE.Quaternion();
   const forward = new THREE.Vector3();
   const origin: Vec3 = { x: 0, y: 0, z: 0 };
   const dir: Vec3 = { x: 0, y: 0, z: 0 };
@@ -54,17 +58,16 @@ export function createSightline(scene: THREE.Scene, config: SimConfig): Sightlin
   const result: AimResult = { mineIndex: -1 };
 
   return {
-    sync(state: SimState, input: InputState): void {
+    sync(position: THREE.Vector3, orientation: THREE.Quaternion, state: SimState, input: InputState): void {
       if (!input.locked || state.dying) {
         line.visible = false;
         highlight.visible = false;
         return;
       }
-      shipQuat.set(state.ship.orientation.x, state.ship.orientation.y, state.ship.orientation.z, state.ship.orientation.w);
-      forward.set(0, 0, -1).applyQuaternion(shipQuat);
-      origin.x = state.ship.position.x + forward.x * 2.0;
-      origin.y = state.ship.position.y + forward.y * 2.0;
-      origin.z = state.ship.position.z + forward.z * 2.0;
+      forward.set(0, 0, -1).applyQuaternion(orientation);
+      origin.x = position.x + forward.x * 2.0;
+      origin.y = position.y + forward.y * 2.0;
+      origin.z = position.z + forward.z * 2.0;
       dir.x = forward.x;
       dir.y = forward.y;
       dir.z = forward.z;

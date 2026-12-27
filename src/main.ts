@@ -27,7 +27,7 @@ const arenaRenderer = createArenaRenderer(scene);
 const shipRenderer = createShipRenderer(scene);
 const laserRenderer = createLaserRenderer(scene, config.laserPoolSize);
 const mineRenderer = createMineRenderer(scene, config.minePoolSize, config.mineRadius);
-const chaseCamera = createChaseCamera(camera);
+const chaseCamera = createChaseCamera(camera, config.arena);
 const hud = createHud();
 const sightline = createSightline(scene, config);
 const particleRenderer = createParticleRenderer(scene, camera);
@@ -60,15 +60,36 @@ let lastTime = performance.now();
 let accumulator = 0;
 
 // Render interpolation: the sim advances at a fixed 60 Hz, but the display
-// may refresh faster (e.g. 240 Hz), so the ship pose would otherwise jump
-// every 4th frame while the camera glides. Snapshot the pose before each
-// step and lerp/slerp toward the latest tick by the accumulator remainder.
+// may refresh faster (e.g. 240 Hz), so sim-driven visuals would otherwise
+// jump every 4th frame while the camera glides. Snapshot the ship pose
+// and laser positions before each step and lerp/slerp toward the latest
+// tick by the accumulator remainder. The sightline uses the interpolated
+// ship pose too, so it stays attached to the rendered nose.
 const prevPos = new THREE.Vector3(state.ship.position.x, state.ship.position.y, state.ship.position.z);
 const prevQuat = new THREE.Quaternion(state.ship.orientation.x, state.ship.orientation.y, state.ship.orientation.z, state.ship.orientation.w);
+const prevLaserPositions: THREE.Vector3[] = [];
+const prevLaserActive: boolean[] = [];
+for (let i = 0; i < config.laserPoolSize; i++) {
+  prevLaserPositions.push(new THREE.Vector3());
+  prevLaserActive.push(false);
+}
+function snapshotLasers(): void {
+  for (let i = 0; i < state.lasers.length; i++) {
+    const laser = state.lasers[i];
+    const prev = prevLaserPositions[i];
+    if (!laser || !prev) continue;
+    prev.set(laser.position.x, laser.position.y, laser.position.z);
+    prevLaserActive[i] = laser.active;
+  }
+}
 const targetPos = new THREE.Vector3();
 const targetQuat = new THREE.Quaternion();
 const renderPos = new THREE.Vector3().copy(prevPos);
 const renderQuat = new THREE.Quaternion().copy(prevQuat);
+// Latest sim velocity (not interpolated): the camera's velocity lead must
+// flip on the same tick a wall bounce reverses the ship, or the camera
+// keeps travelling in the old direction and drops below the ship.
+const shipVelocity = new THREE.Vector3();
 
 function frame(now: number): void {
   requestAnimationFrame(frame);
@@ -82,6 +103,7 @@ function frame(now: number): void {
     while (accumulator >= config.dt) {
       prevPos.set(state.ship.position.x, state.ship.position.y, state.ship.position.z);
       prevQuat.set(state.ship.orientation.x, state.ship.orientation.y, state.ship.orientation.z, state.ship.orientation.w);
+      snapshotLasers();
       stepSim(state, input, config.dt, config);
       accumulator -= config.dt;
     }
@@ -90,21 +112,24 @@ function frame(now: number): void {
     const alpha = accumulator / config.dt;
     renderPos.lerpVectors(prevPos, targetPos, alpha);
     renderQuat.slerpQuaternions(prevQuat, targetQuat, alpha);
+    laserRenderer.sync(state, prevLaserPositions, prevLaserActive, alpha);
   } else {
     accumulator = 0;
     prevPos.set(state.ship.position.x, state.ship.position.y, state.ship.position.z);
     prevQuat.set(state.ship.orientation.x, state.ship.orientation.y, state.ship.orientation.z, state.ship.orientation.w);
     renderPos.copy(prevPos);
     renderQuat.copy(prevQuat);
+    snapshotLasers();
+    laserRenderer.sync(state, prevLaserPositions, prevLaserActive, 0);
   }
 
   arenaRenderer.sync(state);
   shipRenderer.sync(renderPos, renderQuat, input, !state.dying);
-  laserRenderer.sync(state);
   mineRenderer.sync(state);
-  chaseCamera.update(renderPos, renderQuat, frameDt);
+  shipVelocity.set(state.ship.velocity.x, state.ship.velocity.y, state.ship.velocity.z);
+  chaseCamera.update(renderPos, renderQuat, shipVelocity, frameDt);
   hud.sync(state, input);
-  sightline.sync(state, input);
+  sightline.sync(renderPos, renderQuat, state, input);
   particleRenderer.sync(state, frameDt);
   renderer.render(scene, camera);
 }

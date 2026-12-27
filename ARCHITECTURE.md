@@ -52,7 +52,12 @@ impact flash is grid-only and outer wall planes stay black (only the grid
 lines brighten). Core faces keep plane `emissiveIntensity` from proximity + flash.
 Pooled ship/laser/mine meshes (mines: spiky wireframe icosahedra, slow
 tumble from `state.time`). Chase camera 7 u back / 3.2 u up,
-smooth-damped `1 - exp(-8·dt)`. The camera rolls with the ship:
+smooth-damped `1 - exp(-8·dt)`, with a velocity lead of `v/8` on the
+desired position (cancelling the first-order follower's steady-state
+lag, so a wall bounce that flips velocity does not swing the camera
+past/below the ship) and a hard clamp of the camera position into the
+outer box / out of the core (shrunk/grown by the ship radius), since
+the offset can point outward when the ship is against a wall. The camera rolls with the ship:
 `camera.up` is set to the ship's local up before `lookAt` (Three's
 `lookAt` reads `camera.up`, it takes no up parameter), so the camera's
 right axis stays parallel to the ship's right axis and the wings remain
@@ -60,11 +65,17 @@ horizontal on screen at any roll. DOM HUD (score, wave, hull,
 pause/game-over overlays); score/wave/hull text updates only on change.
 There is no DOM crosshair. A permanent faint 3D sightline
 (`src/render/sightline.ts`) draws the laser line (nose + forward, using
-the latest sim pose — lasers spawn from `state.ship`, and the
-interpolated render pose lags by up to one tick) from nose to first hit
-against the arena and bobbed mines whenever pointer-locked;
-when the line hits a mine it brightens in mine red and a wireframe
-sphere at the mine's bobbed center (hit radius) highlights the target.
+the interpolated render pose — the same pose as the ship mesh and
+camera, so it stays attached to the rendered nose between sim ticks)
+from nose to first hit against the arena and bobbed mines whenever
+pointer-locked; when the line hits a mine it brightens in mine red and
+a wireframe sphere at the mine's bobbed center (hit radius) highlights
+the target. Laser bolts are likewise interpolated between the previous
+and current sim tick (`src/render/lasers.ts`, previous positions
+snapshotted in `main.ts` before each step): holding them at the latest
+tick would freeze them for several render frames at high refresh
+rates (4 frames at 240 Hz) and then jump them by a full tick of
+travel, strobing into apparent parallel copies while strafing.
 Collisions record one-shot explosion events (`state.explosions`, pool of
 8) consumed by `src/render/particles.ts`: a pooled additive burst of
 camera-facing spinning triangles (28 particles for a mine, 90 for a ship
