@@ -12,7 +12,7 @@ import type { Pickup, PickupReward } from './pickups';
 import type { DebugOptions } from './debug';
 import { createRng } from './rng';
 import type { Rng } from './rng';
-import { createShipScratch, integrateShip, respawnShip } from './ship';
+import { autoSteerShip, createShipScratch, integrateShip, respawnShip } from './ship';
 import type { ShipScratch, ShipState } from './ship';
 import type { Quat } from './quat';
 import type { Vec3 } from './vec3';
@@ -77,7 +77,7 @@ export interface SimState {
   faces: WallFaceState[];
   score: number;
   wave: number;
-  spawnHoldTimer: number; // seconds remaining before newly spawned mines may grow (fanfare hold)
+  spawnHoldTimer: number; // seconds remaining before newly spawned mines may grow (fanfare hold / auto-steer window)
   hull: number;
   gameOver: boolean;
   dying: boolean; // ship destroyed; held at the impact point until deathTimer expires
@@ -260,14 +260,28 @@ export function stepSim(state: SimState, input: InputState, dt: number, config: 
 
   if (state.gameOver) return;
 
-  integrateShip(state.ship, input, dt, config, state.scratch.ship);
-  state.scratch.bounce.speed = 0;
-  collideArenaSphere(state.ship.position, state.ship.velocity, config.arena.shipRadius, config.arena, state.faces, state.scratch.bounce);
+  // Fanfare auto-steer: while the wave-clear hold runs (spawnHoldTimer
+  // is set at the end of the clearing step and decremented in
+  // updateMines below), fly the ship back to the spawn position and
+  // orientation instead of integrating player input, and suppress new
+  // laser spawns (in-flight lasers still fly). The path detours
+  // around the inner core, so no wall bounce is needed this step.
+  const autoSteering = state.spawnHoldTimer > 0;
+  if (autoSteering) {
+    input.aimX = 0;
+    input.aimY = 0;
+    autoSteerShip(state.ship, dt, config, state.scratch.ship);
+    state.scratch.bounce.speed = 0;
+  } else {
+    integrateShip(state.ship, input, dt, config, state.scratch.ship);
+    state.scratch.bounce.speed = 0;
+    collideArenaSphere(state.ship.position, state.ship.velocity, config.arena.shipRadius, config.arena, state.faces, state.scratch.bounce);
+  }
   state.flags.wallBounceSpeed = state.scratch.bounce.speed;
   if (state.overchargeTimer > 0) {
     state.overchargeTimer = Math.max(0, state.overchargeTimer - dt);
   }
-  updateLasers(state, input, dt, config, debug?.dual ?? false);
+  updateLasers(state, input, dt, config, debug?.dual ?? false, autoSteering);
   updateMines(state, dt, config);
   checkLaserMineCollisions(state, config);
   checkLaserPodCollisions(state, config);

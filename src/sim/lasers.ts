@@ -33,6 +33,7 @@ export function updateLasers(
   dt: number,
   config: SimConfig,
   dual = false,
+  suppressFire = false,
 ): void {
   // Decrement cooldown first so a fresh spawn sets it to fireInterval.
   if (state.ship.fireCooldown > 0) {
@@ -65,7 +66,7 @@ export function updateLasers(
   // the chase-camera ray and clamped to a 35° cone of ship forward)
   // instead of ship forward, so bolts converge on the HUD reticle.
   // Falls back to ship forward if aimDir is degenerate.
-  if (input.firing && state.ship.fireCooldown <= 0) {
+  if (!suppressFire && input.firing && state.ship.fireCooldown <= 0) {
     const overcharge = state.overchargeTimer > 0 || dual;
     const interval = overcharge ? config.fireInterval / 2 : config.fireInterval;
     if (overcharge) {

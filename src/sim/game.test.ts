@@ -158,6 +158,52 @@ describe('stepSim', () => {
     expect(state.spawnHoldTimer).toBe(DEFAULT_CONFIG.fanfareDuration);
   });
 
+  it('fanfare lasts 2 seconds', () => {
+    expect(DEFAULT_CONFIG.fanfareDuration).toBe(2);
+  });
+
+  it('wave clear auto-steers the ship to spawn over the fanfare', () => {
+    const state = createSimState(DEFAULT_CONFIG);
+    resetSim(state, DEFAULT_CONFIG);
+    state.ship.position = { x: 20, y: 0, z: 0 };
+    state.ship.velocity = { x: 10, y: 0, z: 0 };
+    state.ship.orientation = { x: 0, y: 0.70710678, z: 0, w: 0.70710678 };
+    for (const mine of state.mines) mine.active = false;
+    const input = createInputState();
+    input.forward = true; // player input must be ignored during the fanfare
+    input.aimX = 1;
+    stepSim(state, input, dt, DEFAULT_CONFIG);
+    expect(state.wave).toBe(2);
+    expect(state.spawnHoldTimer).toBe(DEFAULT_CONFIG.fanfareDuration);
+    for (let i = 0; i < Math.round(DEFAULT_CONFIG.fanfareDuration / dt); i++) {
+      stepSim(state, input, dt, DEFAULT_CONFIG);
+    }
+    // 120 decrements of dt leave a ~1e-15 float residual.
+    expect(state.spawnHoldTimer).toBeCloseTo(0, 10);
+    expect(Math.hypot(state.ship.position.x, state.ship.position.y, state.ship.position.z - 28)).toBeLessThan(0.5);
+    expect(state.ship.orientation).toEqual({ x: 0, y: 0, z: 0, w: 1 });
+    expect(input.aimX).toBe(0);
+  });
+
+  it('suppresses laser firing during the fanfare but not after', () => {
+    const state = createSimState(DEFAULT_CONFIG);
+    resetSim(state, DEFAULT_CONFIG);
+    for (const mine of state.mines) mine.active = false;
+    const input = createInputState();
+    input.firing = true;
+    stepSim(state, input, dt, DEFAULT_CONFIG); // wave clear, hold set
+    for (let i = 0; i < Math.round(DEFAULT_CONFIG.fanfareDuration / dt); i++) {
+      stepSim(state, input, dt, DEFAULT_CONFIG);
+    }
+    expect(state.lasers.every((l) => !l.active)).toBe(true);
+    // Drain the ~1e-15 float residual so the next step is a normal step.
+    for (let guard = 0; state.spawnHoldTimer > 0 && guard < 5; guard++) {
+      stepSim(state, input, dt, DEFAULT_CONFIG);
+    }
+    stepSim(state, input, dt, DEFAULT_CONFIG);
+    expect(state.lasers.some((l) => l.active)).toBe(true);
+  });
+
   it('resetSim leaves spawnHoldTimer at 0', () => {
     const state = createSimState(DEFAULT_CONFIG);
     state.spawnHoldTimer = 5;

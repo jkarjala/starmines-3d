@@ -59,6 +59,40 @@ export function quatNormalize(out: Quat, q: Quat): boolean {
   return true;
 }
 
+// Shortest-path spherical interpolation from a to b by t in [0, 1].
+// Alias-safe (out may be a or b). Falls back to normalized lerp when
+// the quats are nearly parallel.
+export function quatSlerp(out: Quat, a: Quat, b: Quat, t: number): void {
+  let dot = a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w;
+  let bx = b.x;
+  let by = b.y;
+  let bz = b.z;
+  let bw = b.w;
+  if (dot < 0) {
+    dot = -dot;
+    bx = -bx;
+    by = -by;
+    bz = -bz;
+    bw = -bw;
+  }
+  if (dot > 0.9995) {
+    out.x = a.x + (bx - a.x) * t;
+    out.y = a.y + (by - a.y) * t;
+    out.z = a.z + (bz - a.z) * t;
+    out.w = a.w + (bw - a.w) * t;
+    quatNormalize(out, out);
+    return;
+  }
+  const theta = Math.acos(dot < -1 ? -1 : dot > 1 ? 1 : dot);
+  const sinTheta = Math.sin(theta);
+  const wa = Math.sin((1 - t) * theta) / sinTheta;
+  const wb = Math.sin(t * theta) / sinTheta;
+  out.x = wa * a.x + wb * bx;
+  out.y = wa * a.y + wb * by;
+  out.z = wa * a.z + wb * bz;
+  out.w = wa * a.w + wb * bw;
+}
+
 export function quatRotateVec(out: Vec3, q: Quat, v: Vec3): void {
   const qx = q.x;
   const qy = q.y;

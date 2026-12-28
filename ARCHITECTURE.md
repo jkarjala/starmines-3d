@@ -292,11 +292,18 @@ no-op. `M` toggles mute via the master gain.
   and wave > 1, so the initial wave-1 spawn is silent): triangle
   arpeggio C5 → E5 → G5 → C6 (plus C7 from wave 3) with a final
   chord of the last three tones, staggered faster on higher waves
-  and lasting exactly `config.fanfareDuration` (1.1 s). The sim
+  and lasting exactly `config.fanfareDuration` (2.0 s). The sim
   holds the new mines' growth for the same duration via
   `SimState.spawnHoldTimer`, decremented in `updateMines` (both
   normal and `dying` branches); `resetSim` and the initial spawn
-  leave the hold at 0.
+  leave the hold at 0. While the hold runs, `stepSim` also
+  auto-steers the ship back to `config.spawnPosition` /
+  `spawnOrientation` (`autoSteerShip` in `src/sim/ship.ts`:
+  exponential approach at `autoSteerRate`, capped at
+  `autoSteerMaxSpeed`, orientation via `quatSlerp`, detouring
+  around the inner core) instead of integrating player input, and
+  suppresses new laser spawns via `updateLasers`' `suppressFire`
+  flag.
 - Mine-growing voice (continuous, `sync()`): triangle oscillator
   whose frequency (180 → 520 Hz) and gain (0 → 0.12) follow the
   most-grown active mine's `spawnAge / mineGrowDuration`

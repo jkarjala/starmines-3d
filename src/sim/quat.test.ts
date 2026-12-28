@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createQuat, quatConjugate, quatIdentity, quatMultiply, quatNormalize, quatRotateVec, quatSetAxisAngle } from './quat';
+import { createQuat, quatConjugate, quatIdentity, quatMultiply, quatNormalize, quatRotateVec, quatSetAxisAngle, quatSlerp } from './quat';
 import { createVec3 } from './vec3';
 
 describe('quat', () => {
@@ -73,6 +73,40 @@ describe('quat', () => {
     expect(q).toEqual({ x: 0, y: 0, z: 0, w: 1 });
     const zero = createQuat(0, 0, 0, 0);
     expect(quatNormalize(zero, zero)).toBe(false);
+  });
+
+  it('slerp halfway between identity and 180 deg yaw gives 90 deg yaw', () => {
+    const a = createQuat();
+    quatIdentity(a);
+    const b = createQuat();
+    quatSetAxisAngle(b, { x: 0, y: 1, z: 0 }, Math.PI);
+    const out = createQuat();
+    quatSlerp(out, a, b, 0.5);
+    const v = createVec3(0, 0, -1);
+    quatRotateVec(v, out, v);
+    expect(v.x).toBeCloseTo(-1);
+    expect(v.z).toBeCloseTo(0);
+  });
+
+  it('slerp endpoints and shortest path (negated target)', () => {
+    const a = createQuat();
+    quatSetAxisAngle(a, { x: 0, y: 1, z: 0 }, 0.4);
+    const b = createQuat();
+    quatSetAxisAngle(b, { x: 0, y: 1, z: 0 }, 1.2);
+    const out = createQuat();
+    quatSlerp(out, a, b, 0);
+    expect(out).toEqual(a);
+    quatSlerp(out, a, b, 1);
+    expect(out).toEqual(b);
+    // Negating b represents the same rotation; slerp must still take
+    // the short way and land on b's rotation.
+    const negated = { x: -b.x, y: -b.y, z: -b.z, w: -b.w };
+    quatSlerp(out, a, negated, 1);
+    const v = createVec3(0, 0, -1);
+    quatRotateVec(v, out, v);
+    const expected = createVec3(0, 0, -1);
+    quatRotateVec(expected, b, expected);
+    expect(v).toEqual(expected);
   });
 
   it('alias-safety for multiply and rotate', () => {

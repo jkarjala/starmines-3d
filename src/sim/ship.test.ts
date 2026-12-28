@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_CONFIG } from './config';
 import { applyAimDelta, createInputState, rescaleAimAxis } from './input';
-import { createShipScratch, integrateShip, respawnShip, shipForward, shipRight, shipUp } from './ship';
+import { autoSteerShip, createShipScratch, integrateShip, respawnShip, shipForward, shipRight, shipUp } from './ship';
 import type { ShipState } from './ship';
 import { createVec3 } from './vec3';
 
@@ -232,6 +232,69 @@ describe('ship rotation', () => {
     step(ship, input, 600);
     const norm = Math.sqrt(ship.orientation.x ** 2 + ship.orientation.y ** 2 + ship.orientation.z ** 2 + ship.orientation.w ** 2);
     expect(norm).toBeCloseTo(1, 10);
+  });
+});
+
+describe('autoSteerShip', () => {
+  function steer(ship: ShipState, steps: number) {
+    const scratch = createShipScratch();
+    for (let i = 0; i < steps; i++) autoSteerShip(ship, dt, DEFAULT_CONFIG, scratch);
+  }
+
+  function distToSpawn(ship: ShipState): number {
+    return Math.hypot(
+      ship.position.x - DEFAULT_CONFIG.spawnPosition.x,
+      ship.position.y - DEFAULT_CONFIG.spawnPosition.y,
+      ship.position.z - DEFAULT_CONFIG.spawnPosition.z,
+    );
+  }
+
+  it('converges to spawn position and identity orientation within the fanfare window', () => {
+    const ship = makeShip();
+    ship.position = { x: 20, y: -15, z: -10 };
+    ship.velocity = { x: 30, y: 10, z: -20 };
+    ship.orientation = { x: 0, y: 0.70710678, z: 0, w: 0.70710678 }; // 90 deg yaw
+    steer(ship, Math.round(DEFAULT_CONFIG.fanfareDuration / dt));
+    expect(distToSpawn(ship)).toBeLessThan(0.5);
+    expect(Math.hypot(ship.velocity.x, ship.velocity.y, ship.velocity.z)).toBeLessThan(2);
+    expect(ship.orientation).toEqual({ x: 0, y: 0, z: 0, w: 1 });
+  });
+
+  it('never enters the inner core from directly behind it', () => {
+    const ship = makeShip();
+    ship.position = { x: 0, y: 0, z: -40 };
+    const scratch = createShipScratch();
+    const hx = DEFAULT_CONFIG.arena.coreHalf.x + DEFAULT_CONFIG.arena.shipRadius;
+    for (let i = 0; i < Math.round(DEFAULT_CONFIG.fanfareDuration / dt); i++) {
+      autoSteerShip(ship, dt, DEFAULT_CONFIG, scratch);
+      const inside = Math.abs(ship.position.x) < hx && Math.abs(ship.position.y) < hx && Math.abs(ship.position.z) < hx;
+      expect(inside).toBe(false);
+    }
+    expect(distToSpawn(ship)).toBeLessThan(2);
+  });
+
+  it('escapes from resting on a core face and still arrives', () => {
+    const ship = makeShip();
+    ship.position = { x: 0, y: 0, z: -(DEFAULT_CONFIG.arena.coreHalf.z + DEFAULT_CONFIG.arena.shipRadius) };
+    steer(ship, Math.round(DEFAULT_CONFIG.fanfareDuration / dt));
+    expect(distToSpawn(ship)).toBeLessThan(2);
+  });
+
+  it('caps speed at autoSteerMaxSpeed', () => {
+    const ship = makeShip();
+    ship.position = { x: -38, y: -38, z: -38 };
+    const scratch = createShipScratch();
+    for (let i = 0; i < 30; i++) {
+      autoSteerShip(ship, dt, DEFAULT_CONFIG, scratch);
+      expect(Math.hypot(ship.velocity.x, ship.velocity.y, ship.velocity.z)).toBeLessThanOrEqual(DEFAULT_CONFIG.autoSteerMaxSpeed + 1e-9);
+    }
+  });
+
+  it('is a no-op at spawn', () => {
+    const ship = makeShip();
+    steer(ship, 10);
+    expect(ship.position).toEqual({ x: 0, y: 0, z: 28 });
+    expect(ship.velocity).toEqual({ x: 0, y: 0, z: 0 });
   });
 });
 

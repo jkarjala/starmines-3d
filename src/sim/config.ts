@@ -52,7 +52,9 @@ export interface SimConfig {
   mineRadius: number;
   mineGrowStartRadius: number; // radius at spawn; grows linearly to mineRadius
   mineGrowDuration: number; // seconds from spawn until full size
-  fanfareDuration: number; // seconds: wave-clear fanfare length and mine-growth hold
+  fanfareDuration: number; // seconds: wave-clear fanfare length, mine-growth hold, and auto-steer window
+  autoSteerRate: number; // 1/s: exponential approach rate for fanfare auto-steer (position + orientation)
+  autoSteerMaxSpeed: number; // u/s: speed cap for fanfare auto-steer
   scorePerMine: number;
   startHull: number;
   deathDelay: number; // seconds the camera holds on the ship explosion before respawn
@@ -99,7 +101,9 @@ export const DEFAULT_CONFIG: SimConfig = {
   mineRadius: 1.6,
   mineGrowStartRadius: 0.1,
   mineGrowDuration: 1,
-  fanfareDuration: 1.1,
+  fanfareDuration: 2.0,
+  autoSteerRate: 4.0,
+  autoSteerMaxSpeed: 60,
   scorePerMine: 100,
   startHull: 3,
   deathDelay: 1.5,
