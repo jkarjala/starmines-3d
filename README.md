@@ -1,13 +1,16 @@
 # StarMines 3D
 
-Work-in-progress AI coding exercise which implements a full 3D 6DoF [Omega Race](https://en.wikipedia.org/wiki/Omega_Race) inspired arena shooter built with [Vite](https://vite.dev/), [TypeScript](https://www.typescriptlang.org/), and [Three.js](https://threejs.org/).
+Work-in-progress AI coding exercise which implements a full 3D six degrees of freedom [Omega Race](https://en.wikipedia.org/wiki/Omega_Race) inspired arena shooter.
 
 See the latest build in action in https://jkarjala.github.io/starmines-3d/.
 
 Coded using [Kilo Code](https://kilo.ai) extension in [VS Code](https://code.visualstudio.com/) with [Muse Glimmer 1.5](https://research.meta.ai/blog/muse-glimmer-1-5) local model
-running in [Basalt](https://basaltllm.com/) on [RTX 5090](https://www.nvidia.com/en-us/geforce/graphics-cards/50-series/rtx-5090/) after initial design discussions in [Google Chat](https://workspace.google.com/products/chat/), and [Microsoft Copilot](https://www.microsoft.com/en-us/microsoft-copilot).
+running in [Basalt](https://basaltllm.com/) on [RTX 5090](https://www.nvidia.com/en-us/geforce/graphics-cards/50-series/rtx-5090/), with some design discussions in the free [Google AI mode chat](https://www.google.com/webhp) and paid M365 [Microsoft Copilot](https://www.microsoft.com/en-us/microsoft-copilot).
 
-This intro section is the only manually edited piece of content in this repository, and even here Kilo added the links below :-) The new open models released December 2026 prove that the local models are now good enough for web game development.
+This intro section is the only manually edited piece of content in this repository, and even here Kilo added the links :-) The new open models released December 2026 prove that the local models are now good enough for web game development, and likely many other tasks.
+Parallel game design brainstorming with an online chat is also useful, even though Kilo Plan mode is quite powerful now.
+
+The game is built with [Vite](https://vite.dev/), [TypeScript](https://www.typescriptlang.org/), and [Three.js](https://threejs.org/).
 
 ## Run
 
@@ -54,30 +57,30 @@ game is published at
 
 ## Controls (Milestones 1–2)
 
-| Input      | Action                        |
-| ---------- | ----------------------------- |
-| W / S      | Thrust forward / reverse      |
-| A / D      | Strafe left / right           |
-| R / F      | Up / down                     |
-| Q / E      | Roll left / right             |
-| Mouse      | Move gimbal cursor (pointer lock); ship turns proportionally toward it |
-| Left click | Fire laser                    |
-| Space      | Brake (exponential damping)   |
-| T          | Toggle auto-level (roll only) |
-| Enter      | Restart after game over       |
-| Esc        | Release pointer lock (pause)  |
-| M          | Mute / unmute sound           |
-| Top-right button | Toggle fullscreen       |
+| Input            | Action                                                                 |
+| ---------------- | ---------------------------------------------------------------------- |
+| W / S            | Thrust forward / reverse                                               |
+| A / D            | Strafe left / right                                                    |
+| R / F            | Up / down                                                              |
+| Q / E            | Roll left / right                                                      |
+| Mouse            | Move gimbal cursor (pointer lock); ship turns proportionally toward it |
+| Left click       | Fire laser                                                             |
+| Space            | Brake (exponential damping)                                            |
+| T                | Toggle auto-level (roll only)                                          |
+| Enter            | Restart after game over                                                |
+| Esc              | Release pointer lock (pause)                                           |
+| M                | Mute / unmute sound                                                    |
+| Top-right button | Toggle fullscreen                                                      |
 
 ### Touch controls
 
-| Input                    | Action                        |
-| ------------------------ | ----------------------------- |
-| Left-half drag up/down   | Thrust forward / reverse      |
-| Left-half drag left/right| Strafe left / right           |
-| Left-half release        | Brake (until next left touch) |
-| Right-half drag          | Move gimbal cursor (aim)      |
-| Right-half tap           | Fire laser                    |
+| Input                     | Action                        |
+| ------------------------- | ----------------------------- |
+| Left-half drag up/down    | Thrust forward / reverse      |
+| Left-half drag left/right | Strafe left / right           |
+| Left-half release         | Brake (until next left touch) |
+| Right-half drag           | Move gimbal cursor (aim)      |
+| Right-half tap            | Fire laser                    |
 
 Touch reuses the same gimbal cursor as the mouse, so aiming and firing
 behave the same. Up/down (R/F), roll (Q/E), auto-level (T), sightline
