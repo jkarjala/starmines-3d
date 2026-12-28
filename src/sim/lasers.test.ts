@@ -81,8 +81,29 @@ describe('updateLasers', () => {
     updateLasers(state, input, dt, DEFAULT_CONFIG);
     updateLasers(state, input, dt, DEFAULT_CONFIG);
     expect(state.lasers.filter((l) => l.active).length).toBe(1);
-    for (let i = 0; i < 10; i++) updateLasers(state, input, dt, DEFAULT_CONFIG);
+    for (let i = 0; i < 15; i++) updateLasers(state, input, dt, DEFAULT_CONFIG);
     expect(state.lasers.filter((l) => l.active).length).toBe(2);
+  });
+
+  it('overcharge fires twin diverging bolts at half interval', () => {
+    const state = createSimState(DEFAULT_CONFIG);
+    state.overchargeTimer = DEFAULT_CONFIG.overchargeDuration;
+    const input = createInputState();
+    input.firing = true;
+    updateLasers(state, input, dt, DEFAULT_CONFIG);
+    const active = state.lasers.filter((l) => l.active);
+    expect(active).toHaveLength(2);
+    expect(state.ship.fireCooldown).toBeCloseTo(DEFAULT_CONFIG.fireInterval / 2);
+    // Bolts offset along ship-right (+X at identity orientation).
+    const xs = active.map((l) => l.position.x).sort((a, b) => a - b);
+    expect(xs[0]).toBeCloseTo(-DEFAULT_CONFIG.overchargeBoltOffset);
+    expect(xs[1]).toBeCloseTo(DEFAULT_CONFIG.overchargeBoltOffset);
+    // Diverging: rotation about +Y by -side*angle sends the left bolt
+    // (-X offset) toward -X and the right bolt toward +X; both travel -Z.
+    expect(active[0]?.velocity.z).toBeLessThan(0);
+    expect(active[1]?.velocity.z).toBeLessThan(0);
+    expect(active[0]?.velocity.x).toBeLessThan(0);
+    expect(active[1]?.velocity.x).toBeGreaterThan(0);
   });
 
   it('no fire when not firing', () => {

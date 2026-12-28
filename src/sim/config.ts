@@ -25,6 +25,22 @@ export interface SimConfig {
   cursorSensitivity: number;
   autoLevelRate: number;
   fireInterval: number;
+  goldCarrierRadius: number;
+  goldCarrierScore: number;
+  goldCarrierMinWave: number;
+  pickupPoolSize: number;
+  pickupRadius: number;
+  pickupLifetime: number;
+  pickupBlinkDuration: number;
+  pickupMagnetRange: number;
+  pickupMagnetAccel: number;
+  pickupMagnetDamping: number;
+  pickupRepairChance: number;
+  pickupRepairScore: number;
+  pickupOverchargeScore: number;
+  overchargeDuration: number;
+  overchargeBoltOffset: number;
+  overchargeBoltAngle: number;
   laserSpeed: number;
   laserLife: number;
   laserPoolSize: number;
@@ -52,7 +68,23 @@ export const DEFAULT_CONFIG: SimConfig = {
   brakeLambda: 4.0,
   cursorSensitivity: 0.0025,
   autoLevelRate: 2.0,
-  fireInterval: 0.125,
+  fireInterval: 0.25,
+  goldCarrierRadius: 1.9,
+  goldCarrierScore: 200,
+  goldCarrierMinWave: 2,
+  pickupPoolSize: 8,
+  pickupRadius: 1.0,
+  pickupLifetime: 10,
+  pickupBlinkDuration: 2.5,
+  pickupMagnetRange: 13,
+  pickupMagnetAccel: 30,
+  pickupMagnetDamping: 3.5,
+  pickupRepairChance: 0.2,
+  pickupRepairScore: 500,
+  pickupOverchargeScore: 250,
+  overchargeDuration: 8,
+  overchargeBoltOffset: 0.9,
+  overchargeBoltAngle: 0.07,
   laserSpeed: 90,
   laserLife: 1.2,
   laserPoolSize: 32,

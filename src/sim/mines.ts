@@ -1,6 +1,7 @@
 import { collideArenaSphere } from './arena';
 import type { SimConfig } from './config';
 import type { SimState } from './game';
+import { spawnPickup } from './pickups';
 import type { Rng } from './rng';
 import { vec3Length, vec3Normalize } from './vec3';
 import type { Vec3 } from './vec3';
@@ -22,8 +23,9 @@ export interface Mine {
   velocity: Vec3; // slow drift, bounced off arena faces
   bobPhase: number; // radians, advances with time
   bobAxis: Vec3; // unit axis for sinusoidal offset (render/sim shared)
-  radius: number; // full size: config.mineRadius
+  radius: number; // full size: config.mineRadius (goldCarrierRadius for Gold Carriers)
   spawnAge: number; // seconds since spawnWave; Infinity = fully grown (never spawned / manually placed)
+  isGoldCarrier: boolean;
 }
 
 export function createMines(poolSize: number): Mine[] {
@@ -37,6 +39,7 @@ export function createMines(poolSize: number): Mine[] {
       bobAxis: { x: 0, y: 1, z: 0 },
       radius: 0,
       spawnAge: Number.POSITIVE_INFINITY,
+      isGoldCarrier: false,
     });
   }
   return mines;
@@ -103,7 +106,7 @@ const FALLBACK_POINTS: readonly (readonly [number, number, number])[] = [
 // over mineGrowDuration, staying at their spawn position until grown.
 export function spawnWave(state: SimState, config: SimConfig): void {
   const count = Math.min(4 + state.wave, 12);
-  const radius = config.mineRadius;
+  const radius = state.wave >= config.goldCarrierMinWave ? config.goldCarrierRadius : config.mineRadius;
   const outerX = config.arena.outerHalf.x - radius - 1;
   const outerY = config.arena.outerHalf.y - radius - 1;
   const outerZ = config.arena.outerHalf.z - radius - 1;
@@ -156,9 +159,38 @@ export function spawnWave(state: SimState, config: SimConfig): void {
 
     randomUnit(mine.bobAxis, state.rng);
     mine.bobPhase = state.rng.next() * Math.PI * 2;
-    mine.radius = radius;
+    mine.radius = config.mineRadius;
     mine.spawnAge = 0;
     mine.active = true;
+    mine.isGoldCarrier = false;
+  }
+
+  if (state.wave >= config.goldCarrierMinWave) {
+    const activated = Math.min(count, state.mines.length);
+    const goldCount = Math.min(1 + (state.rng.next() < 0.5 ? 1 : 0), activated);
+    const chosen: number[] = [];
+    for (let g = 0; g < goldCount; g++) {
+      let slot = -1;
+      for (let attempt = 0; attempt < 20 && slot < 0; attempt++) {
+        const candidate = Math.floor(state.rng.next() * activated);
+        if (!chosen.includes(candidate)) slot = candidate;
+      }
+      if (slot < 0) {
+        for (let candidate = 0; candidate < activated; candidate++) {
+          if (!chosen.includes(candidate)) {
+            slot = candidate;
+            break;
+          }
+        }
+      }
+      if (slot < 0) break;
+      chosen.push(slot);
+      const mine = state.mines[slot];
+      if (mine) {
+        mine.isGoldCarrier = true;
+        mine.radius = config.goldCarrierRadius;
+      }
+    }
   }
 }
 
@@ -239,8 +271,24 @@ export function checkLaserMineCollisions(state: SimState, config: SimConfig): vo
         laser.active = false;
         laser.life = 0;
         mine.active = false;
-        recordExplosion(state, 'mine', mine.position.x + mine.bobAxis.x * bob, mine.position.y + mine.bobAxis.y * bob, mine.position.z + mine.bobAxis.z * bob, mine.velocity);
-        state.score += config.scorePerMine;
+        const centerX = mine.position.x + mine.bobAxis.x * bob;
+        const centerY = mine.position.y + mine.bobAxis.y * bob;
+        const centerZ = mine.position.z + mine.bobAxis.z * bob;
+        recordExplosion(state, 'mine', centerX, centerY, centerZ, mine.velocity);
+        if (mine.isGoldCarrier) {
+          state.score += config.goldCarrierScore;
+          state.scratch.tmpVec.x = centerX;
+          state.scratch.tmpVec.y = centerY;
+          state.scratch.tmpVec.z = centerZ;
+          spawnPickup(
+            state,
+            state.scratch.tmpVec,
+            mine.velocity,
+            state.rng.next() < config.pickupRepairChance ? 'repair' : 'overcharge',
+          );
+        } else {
+          state.score += config.scorePerMine;
+        }
         state.flags.minesDestroyed++;
         break; // laser spent; move to next laser
       }

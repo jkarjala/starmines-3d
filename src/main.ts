@@ -9,6 +9,7 @@ import { createCoreHud } from './render/coreHud';
 import { createHud, reticleToNdc } from './render/hud';
 import { createLaserRenderer } from './render/lasers';
 import { createMineRenderer } from './render/mines';
+import { createPickupRenderer } from './render/pickups';
 import { createScene } from './render/scene';
 import { createShipRenderer } from './render/ship';
 import { createSightline } from './render/sightline';
@@ -35,8 +36,9 @@ const coreHud = createCoreHud(scene);
 const shipRenderer = createShipRenderer(scene);
 const laserRenderer = createLaserRenderer(scene, config.laserPoolSize);
 const mineRenderer = createMineRenderer(scene, config);
+const pickupRenderer = createPickupRenderer(scene, config);
 const chaseCamera = createChaseCamera(camera, config.arena);
-const hud = createHud();
+const hud = createHud(config);
 const sightline = createSightline(scene, config);
 const particleRenderer = createParticleRenderer(scene, camera);
 
@@ -332,6 +334,7 @@ function frame(now: number): void {
   arenaRenderer.sync(state);
   shipRenderer.sync(renderPos, renderQuat, input, !state.dying);
   mineRenderer.sync(state);
+  pickupRenderer.sync(state, renderPos, input);
   shipVelocity.set(state.ship.velocity.x, state.ship.velocity.y, state.ship.velocity.z);
   chaseCamera.update(renderPos, renderQuat, shipVelocity, frameDt);
   if (input.locked) updateAim(renderPos, renderQuat);

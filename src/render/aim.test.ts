@@ -14,6 +14,7 @@ function makeMine(x: number, y: number, z: number, overrides: Partial<Mine> = {}
     bobAxis: { x: 0, y: 1, z: 0 },
     radius: DEFAULT_CONFIG.mineRadius,
     spawnAge: Number.POSITIVE_INFINITY, // fully grown
+    isGoldCarrier: false,
     ...overrides,
   };
 }

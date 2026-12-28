@@ -64,6 +64,51 @@ export function createMineRenderer(scene: THREE.Scene, config: SimConfig): MineR
     groups.push(group);
   }
 
+  // Gold Carriers: gold/amber wireframe octahedra with spikes on the
+  // six axis directions, built at goldCarrierRadius. Kept in a parallel
+  // array (not children of the normal groups) so the two variants can
+  // be toggled independently per mine.
+  const goldRadius = config.goldCarrierRadius;
+  const goldHullMaterial = new THREE.MeshBasicMaterial({
+    color: 0x2a1a00,
+    transparent: true,
+    opacity: 0.55,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const goldEdgeMaterial = new THREE.LineBasicMaterial({ color: 0xffcc00, transparent: true, opacity: 0.95 });
+  const goldSpikeMaterial = new THREE.MeshBasicMaterial({ color: 0xffcc00, transparent: true, opacity: 0.9 });
+  const goldHullGeometry = new THREE.OctahedronGeometry(goldRadius, 0);
+  const goldEdgeGeometry = new THREE.EdgesGeometry(goldHullGeometry, 1);
+  const goldSpikeGeometry = new THREE.ConeGeometry(goldRadius * 0.18, goldRadius * 0.7, 6);
+  goldSpikeGeometry.translate(0, goldRadius * 0.7 * 0.5 + goldRadius * 0.55, 0);
+  const goldDirs: readonly (readonly [number, number, number])[] = [
+    [1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1],
+  ];
+  const goldSpikeQuats = goldDirs.map((d) => {
+    const dir = new THREE.Vector3(d[0], d[1], d[2]).normalize();
+    return new THREE.Quaternion().setFromUnitVectors(up, dir);
+  });
+  const goldGroups: THREE.Group[] = [];
+  for (let i = 0; i < poolSize; i++) {
+    const group = new THREE.Group();
+    const hull = new THREE.Mesh(goldHullGeometry, goldHullMaterial);
+    hull.renderOrder = 0;
+    group.add(hull);
+    const edges = new THREE.LineSegments(goldEdgeGeometry, goldEdgeMaterial);
+    edges.renderOrder = 1;
+    group.add(edges);
+    for (const quat of goldSpikeQuats) {
+      const spike = new THREE.Mesh(goldSpikeGeometry, goldSpikeMaterial);
+      spike.quaternion.copy(quat);
+      spike.renderOrder = 1;
+      group.add(spike);
+    }
+    group.visible = false;
+    scene.add(group);
+    goldGroups.push(group);
+  }
+
   const scratch = new THREE.Vector3();
   const scratchAxis = new THREE.Vector3();
 
@@ -71,9 +116,11 @@ export function createMineRenderer(scene: THREE.Scene, config: SimConfig): MineR
     sync(state: SimState): void {
       for (let i = 0; i < groups.length; i++) {
         const group = groups[i];
+        const goldGroup = goldGroups[i];
         const mine = state.mines[i];
         if (!group || !mine) continue;
-        group.visible = mine.active;
+        if (goldGroup) goldGroup.visible = mine.active && mine.isGoldCarrier;
+        group.visible = mine.active && !mine.isGoldCarrier;
         if (!mine.active) continue;
         scratch.set(mine.position.x, mine.position.y, mine.position.z);
         scratchAxis.set(mine.bobAxis.x, mine.bobAxis.y, mine.bobAxis.z);
@@ -83,6 +130,12 @@ export function createMineRenderer(scene: THREE.Scene, config: SimConfig): MineR
         group.scale.set(scale, scale, scale);
         // Slow tumble, phase-offset per pool slot so mines do not sync up.
         group.rotation.set(state.time * 0.5 + i * 1.7, state.time * 0.7 + i * 2.3, state.time * 0.3 + i * 0.9);
+        if (goldGroup) {
+          goldGroup.position.copy(scratch);
+          const goldScale = goldRadius > 0 ? mineCurrentRadius(mine, config) / goldRadius : 1;
+          goldGroup.scale.set(goldScale, goldScale, goldScale);
+          goldGroup.rotation.set(state.time * 0.5 + i * 1.7, state.time * 0.7 + i * 2.3, state.time * 0.3 + i * 0.9);
+        }
       }
     },
   };

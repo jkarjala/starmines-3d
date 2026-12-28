@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { createMines } from '../sim/mines';
 import type { Mine } from '../sim/mines';
+import { createPickups } from '../sim/pickups';
 import {
   LOCK_CHIRP_TONES,
   PANNER_REF_DISTANCE,
+  PICKUP_CHIME_TONES,
   SIREN_FULL_DISTANCE,
   SIREN_MAX_GAIN,
   SIREN_RANGE,
@@ -17,12 +19,14 @@ import {
   mostGrownMineCenter,
   nearestMineCenter,
   nearestMineDistance,
+  nearestPullingPodDistance,
   shouldPlayFanfare,
   shouldPlayLockChirp,
   sirenParams,
   thrustFilterFrequency,
   thrustGain,
   thrustLevel,
+  tractorHumParams,
 } from './soundMath';
 import type { ListenerPose } from './soundMath';
 import type { Vec3 } from '../sim/vec3';
@@ -82,6 +86,39 @@ describe('lock chirp', () => {
     expect(shouldPlayLockChirp(true, true, 0.4)).toBe(true);
     expect(shouldPlayLockChirp(true, false, 10)).toBe(false);
     expect(shouldPlayLockChirp(false, false, 10)).toBe(false);
+  });
+});
+
+describe('pickup chime and tractor hum', () => {
+  it('pickup chime tones are strictly rising', () => {
+    expect(PICKUP_CHIME_TONES.length).toBeGreaterThan(1);
+    for (let i = 1; i < PICKUP_CHIME_TONES.length; i++) {
+      expect(PICKUP_CHIME_TONES[i]!.freq).toBeGreaterThan(PICKUP_CHIME_TONES[i - 1]!.freq);
+    }
+  });
+
+  it('tractorHumParams is null beyond range and for non-finite distances', () => {
+    expect(tractorHumParams(13.1, 13)).toBeNull();
+    expect(tractorHumParams(Number.POSITIVE_INFINITY, 13)).toBeNull();
+    expect(tractorHumParams(Number.NaN, 13)).toBeNull();
+  });
+
+  it('tractorHumParams endpoints at 0 and range', () => {
+    expect(tractorHumParams(0, 13)).toEqual({ freq: 100, gain: 0.07 });
+    expect(tractorHumParams(13, 13)).toEqual({ freq: 60, gain: 0.02 });
+    const mid = tractorHumParams(6.5, 13)!;
+    expect(mid.freq).toBeCloseTo(80);
+    expect(mid.gain).toBeCloseTo(0.045);
+  });
+
+  it('nearestPullingPodDistance is Infinity with no pulling pod', () => {
+    const pickups = createPickups(2);
+    expect(nearestPullingPodDistance({ ship: { position: { x: 0, y: 0, z: 0 } }, pickups }, 13)).toBe(Infinity);
+    pickups[0]!.active = true;
+    pickups[0]!.position = { x: 3, y: 0, z: 0 };
+    expect(nearestPullingPodDistance({ ship: { position: { x: 0, y: 0, z: 0 } }, pickups }, 13)).toBe(Infinity);
+    pickups[0]!.pulling = true;
+    expect(nearestPullingPodDistance({ ship: { position: { x: 0, y: 0, z: 0 } }, pickups }, 13)).toBeCloseTo(3);
   });
 });
 

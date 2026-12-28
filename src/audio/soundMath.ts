@@ -1,5 +1,6 @@
 import { MINE_BOB_AMPLITUDE } from '../sim/mines';
 import type { Mine } from '../sim/mines';
+import type { Pickup } from '../sim/pickups';
 import { quatRotateVec } from '../sim/quat';
 import type { Quat } from '../sim/quat';
 import type { Vec3 } from '../sim/vec3';
@@ -75,6 +76,48 @@ export const LOCK_CHIRP_TONES: readonly LockChirpTone[] = [
   { freq: 880, offset: 0, duration: 0.07 },
   { freq: 1318.5, offset: 0.09, duration: 0.09 },
 ];
+
+// Rising three-tone chime on pickup collection.
+export const PICKUP_CHIME_TONES: readonly LockChirpTone[] = [
+  { freq: 660, offset: 0, duration: 0.09 },
+  { freq: 880, offset: 0.08, duration: 0.09 },
+  { freq: 1320, offset: 0.16, duration: 0.18 },
+];
+export const PICKUP_CHIME_GAIN = 0.15;
+
+export interface TractorHumParams {
+  freq: number;
+  gain: number;
+}
+
+// Subtle hum while a pod is being magnet-pulled. Null beyond range
+// (or for non-finite distances); pitch/gain rise as the pod closes in.
+export function tractorHumParams(distance: number, range: number): TractorHumParams | null {
+  if (!Number.isFinite(distance) || distance > range) return null;
+  const closeness = Math.min(Math.max(1 - distance / range, 0), 1);
+  return { freq: 60 + closeness * 40, gain: 0.02 + closeness * 0.05 };
+}
+
+export interface NearestPullingPodState {
+  ship: { position: Vec3 };
+  pickups: readonly Pickup[];
+}
+
+// Distance from the ship to the nearest active, pulling pod, or
+// Infinity when none is being pulled.
+export function nearestPullingPodDistance(state: NearestPullingPodState, range: number): number {
+  let best = Number.POSITIVE_INFINITY;
+  for (let i = 0; i < state.pickups.length; i++) {
+    const pod = state.pickups[i];
+    if (!pod || !pod.active || !pod.pulling) continue;
+    const dx = state.ship.position.x - pod.position.x;
+    const dy = state.ship.position.y - pod.position.y;
+    const dz = state.ship.position.z - pod.position.z;
+    const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+    if (dist < best) best = dist;
+  }
+  return best > range ? Number.POSITIVE_INFINITY : best;
+}
 
 // Chirp on the rising edge of a lock, then repeat while held.
 export function shouldPlayLockChirp(

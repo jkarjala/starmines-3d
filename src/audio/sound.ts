@@ -5,6 +5,8 @@ import type { Vec3 } from '../sim/vec3';
 import {
   LOCK_CHIRP_TONES,
   PANNER_REF_DISTANCE,
+  PICKUP_CHIME_GAIN,
+  PICKUP_CHIME_TONES,
   bounceParams,
   computeListenerPose,
   explosionParams,
@@ -13,12 +15,14 @@ import {
   laserParams,
   mostGrownMineCenter,
   nearestMineCenter,
+  nearestPullingPodDistance,
   shouldPlayFanfare,
   shouldPlayLockChirp,
   sirenParams,
   thrustFilterFrequency,
   thrustGain,
   thrustLevel,
+  tractorHumParams,
 } from './soundMath';
 import type { ListenerPose } from './soundMath';
 
@@ -72,6 +76,11 @@ interface GrowingVoice {
   panner: PannerNode;
 }
 
+interface TractorVoice {
+  osc: OscillatorNode;
+  gain: GainNode;
+}
+
 export function createSoundEngine(config: SimConfig): SoundEngine {
   let ctx: AudioContext | null = null;
   let master: GainNode | null = null;
@@ -79,6 +88,7 @@ export function createSoundEngine(config: SimConfig): SoundEngine {
   let thrust: ThrustVoice | null = null;
   let siren: SirenVoice | null = null;
   let growing: GrowingVoice | null = null;
+  let tractor: TractorVoice | null = null;
   let muted = false;
   let lastResumeAttempt = 0;
   let prevLocked = false;
@@ -224,6 +234,18 @@ export function createSoundEngine(config: SimConfig): SoundEngine {
     growingPanner.connect(master);
     growingOsc.start();
     growing = { osc: growingOsc, gain: growingGainNode, panner: growingPanner };
+
+    // Tractor hum: sine oscillator, gain 0 until a pod is being
+    // magnet-pulled (driven in sync()). Ship-local, non-positional.
+    const tractorOsc = ctx.createOscillator();
+    tractorOsc.type = 'sine';
+    tractorOsc.frequency.value = 60;
+    const tractorGainNode = ctx.createGain();
+    tractorGainNode.gain.value = 0;
+    tractorOsc.connect(tractorGainNode);
+    tractorGainNode.connect(master);
+    tractorOsc.start();
+    tractor = { osc: tractorOsc, gain: tractorGainNode };
   }
 
   function playLaser(state: SimState): void {
@@ -270,6 +292,28 @@ export function createSoundEngine(config: SimConfig): SoundEngine {
       const gain = ctx.createGain();
       const start = t + tone.offset;
       gain.gain.setValueAtTime(0.12, start);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + tone.duration);
+      osc.connect(gain);
+      gain.connect(master);
+      osc.onended = () => {
+        osc.disconnect();
+        gain.disconnect();
+      };
+      osc.start(start);
+      osc.stop(start + tone.duration + 0.02);
+    }
+  }
+
+  function playPickupChime(): void {
+    if (!ctx || !master) return;
+    const t = ctx.currentTime;
+    for (const tone of PICKUP_CHIME_TONES) {
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.value = tone.freq;
+      const gain = ctx.createGain();
+      const start = t + tone.offset;
+      gain.gain.setValueAtTime(PICKUP_CHIME_GAIN, start);
       gain.gain.exponentialRampToValueAtTime(0.001, start + tone.duration);
       osc.connect(gain);
       gain.connect(master);
@@ -400,6 +444,7 @@ export function createSoundEngine(config: SimConfig): SoundEngine {
       updateListener(state);
       if (state.flags.laserFired) playLaser(state);
       if (state.flags.wallBounceSpeed > 0) playBounce(state.flags.wallBounceSpeed);
+      if (state.flags.pickupCollected !== null) playPickupChime();
       if (shouldPlayFanfare(state)) playFanfare(state.wave);
     },
 
@@ -457,6 +502,21 @@ export function createSoundEngine(config: SimConfig): SoundEngine {
         }
       }
 
+      // Tractor hum while a pod is being magnet-pulled.
+      if (tractor) {
+        const distance =
+          input.locked && !state.dying && !state.gameOver
+            ? nearestPullingPodDistance(state, config.pickupMagnetRange)
+            : Number.POSITIVE_INFINITY;
+        const params = tractorHumParams(distance, config.pickupMagnetRange);
+        if (params) {
+          tractor.osc.frequency.setTargetAtTime(params.freq, t, 0.05);
+          tractor.gain.gain.setTargetAtTime(params.gain, t, 0.05);
+        } else {
+          tractor.gain.gain.setTargetAtTime(0, t, 0.08);
+        }
+      }
+
       // Laser lock chirps.
       const locked = input.locked && input.aimHitMine;
       const sinceLast = lastLockChirpAt < 0 ? Number.POSITIVE_INFINITY : t - lastLockChirpAt;
@@ -484,6 +544,7 @@ export function createSoundEngine(config: SimConfig): SoundEngine {
         siren?.osc.stop();
         siren?.lfo.stop();
         growing?.osc.stop();
+        tractor?.osc.stop();
       } catch {
         // Already stopped / closed: nothing to clean up.
       }
@@ -494,6 +555,7 @@ export function createSoundEngine(config: SimConfig): SoundEngine {
       thrust = null;
       siren = null;
       growing = null;
+      tractor = null;
     },
   };
 }

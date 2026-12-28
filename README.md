@@ -105,6 +105,14 @@ text and hull as miniature ship icons (one per hull point) on all six
 inner core walls.
 A faint 3D sightline shows the laser path to the first point it will hit
 (a mine or a wall) and highlights a targeted mine.
+
+From wave 2, 1–2 mines per wave are gold Gold Carriers (radius 1.9,
++200). Laser-destroying one drops a pickup pod that drifts for 10 s
+and magnet-pulls toward the ship within 13 u. Collecting a pod
+repairs 1 hull (+500, or +250 if shot with a laser) or grants 8 s of
+Rapid Twin-Laser Overcharge (+250, or +125 if shot) — twin diverging
+bolts at twice the normal fire rate. Ramming a Gold Carrier is just a
+normal mine hit.
 Destroyed mines burst into particles; a ship hit triggers a large
 explosion at the impact point, the camera holds on it for 1.5 s, and
 only then does the ship respawn.

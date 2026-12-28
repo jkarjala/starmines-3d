@@ -17,7 +17,7 @@ export const TOUCH_AIM_SENSITIVITY = 0.004;
 export const TAP_MAX_DURATION_MS = 250;
 export const TAP_MAX_MOVEMENT_PX = 12;
 
-// How long a tap pulses `firing` (the 0.125 s fireInterval prevents
+// How long a tap pulses `firing` (the 0.25 s fireInterval prevents
 // duplicate lasers from a single pulse).
 export const TAP_FIRE_PULSE_MS = 50;
 

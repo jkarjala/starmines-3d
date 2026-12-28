@@ -76,8 +76,9 @@ export function createCoreHud(scene: THREE.Scene): CoreHud {
   }
 
   function rebuildHullLine(hull: number): void {
-    // One ship icon per hull point; hull only ever decreases (reset
-    // restores full hull), so icons disappear one by one on each hit.
+    // One ship icon per hull point; hull decreases on hits and can
+    // increase again via Repair Cell pickups (capped at startHull),
+    // so icons appear/disappear as hull changes.
     setLineGeometry(2, buildShipSegments(Math.max(0, hull), GLYPH_HEIGHT, SHIP_ICON_SPACING));
   }
 

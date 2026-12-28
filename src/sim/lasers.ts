@@ -2,7 +2,8 @@ import type { SimConfig } from './config';
 import type { InputState } from './input';
 import type { SimState } from './game';
 import { laserHitsArena, recordLaserImpact } from './arena';
-import { shipForward } from './ship';
+import { quatRotateVec, quatSetAxisAngle } from './quat';
+import { shipForward, shipRight, shipUp } from './ship';
 import { vec3Add, vec3Copy, vec3Normalize, vec3Scale } from './vec3';
 
 export interface Laser {
@@ -63,21 +64,59 @@ export function updateLasers(
   // instead of ship forward, so bolts converge on the HUD reticle.
   // Falls back to ship forward if aimDir is degenerate.
   if (input.firing && state.ship.fireCooldown <= 0) {
-    for (let i = 0; i < state.lasers.length; i++) {
-      const laser = state.lasers[i];
-      if (!laser || laser.active) continue;
-      shipForward(state.scratch.tmpVec, state.ship);
-      vec3Scale(state.scratch.tmpVec2, state.scratch.tmpVec, 2.0);
-      vec3Add(laser.position, state.ship.position, state.scratch.tmpVec2);
+    const overcharge = state.overchargeTimer > 0;
+    const interval = overcharge ? config.fireInterval / 2 : config.fireInterval;
+    if (overcharge) {
+      shipRight(state.scratch.ship.right, state.ship);
+      shipUp(state.scratch.ship.up, state.ship);
+      shipForward(state.scratch.ship.accel, state.ship);
       if (!vec3Normalize(state.scratch.tmpVec2, input.aimDir)) {
-        vec3Copy(state.scratch.tmpVec2, state.scratch.tmpVec);
+        vec3Copy(state.scratch.tmpVec2, state.scratch.ship.accel);
       }
-      vec3Scale(laser.velocity, state.scratch.tmpVec2, config.laserSpeed);
-      laser.life = config.laserLife;
-      laser.active = true;
-      state.ship.fireCooldown = config.fireInterval;
-      state.flags.laserFired = true;
-      break;
+      let spawned = false;
+      for (const side of [-1, 1]) {
+        let laser: Laser | undefined;
+        for (let i = 0; i < state.lasers.length; i++) {
+          const candidate = state.lasers[i];
+          if (candidate && !candidate.active) {
+            laser = candidate;
+            break;
+          }
+        }
+        if (!laser) break;
+        vec3Scale(state.scratch.ship.tmpVec, state.scratch.ship.accel, 2.0);
+        vec3Add(laser.position, state.ship.position, state.scratch.ship.tmpVec);
+        laser.position.x += state.scratch.ship.right.x * side * config.overchargeBoltOffset;
+        laser.position.y += state.scratch.ship.right.y * side * config.overchargeBoltOffset;
+        laser.position.z += state.scratch.ship.right.z * side * config.overchargeBoltOffset;
+        quatSetAxisAngle(state.scratch.tmpQuat, state.scratch.ship.up, -side * config.overchargeBoltAngle);
+        quatRotateVec(state.scratch.ship.tmpVec, state.scratch.tmpQuat, state.scratch.tmpVec2);
+        vec3Scale(laser.velocity, state.scratch.ship.tmpVec, config.laserSpeed);
+        laser.life = config.laserLife;
+        laser.active = true;
+        spawned = true;
+      }
+      if (spawned) {
+        state.ship.fireCooldown = interval;
+        state.flags.laserFired = true;
+      }
+    } else {
+      for (let i = 0; i < state.lasers.length; i++) {
+        const laser = state.lasers[i];
+        if (!laser || laser.active) continue;
+        shipForward(state.scratch.tmpVec, state.ship);
+        vec3Scale(state.scratch.tmpVec2, state.scratch.tmpVec, 2.0);
+        vec3Add(laser.position, state.ship.position, state.scratch.tmpVec2);
+        if (!vec3Normalize(state.scratch.tmpVec2, input.aimDir)) {
+          vec3Copy(state.scratch.tmpVec2, state.scratch.tmpVec);
+        }
+        vec3Scale(laser.velocity, state.scratch.tmpVec2, config.laserSpeed);
+        laser.life = config.laserLife;
+        laser.active = true;
+        state.ship.fireCooldown = interval;
+        state.flags.laserFired = true;
+        break;
+      }
     }
   }
 }

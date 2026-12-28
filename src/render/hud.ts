@@ -1,3 +1,4 @@
+import type { SimConfig } from '../sim/config';
 import type { SimState } from '../sim/game';
 import type { InputState } from '../sim/input';
 
@@ -33,7 +34,7 @@ export function reticleToNdc(
 // reticle moves with (aimX, aimY) — up to 35% of the smaller viewport
 // dimension from center — and turns red when the chase-camera ray
 // hits a mine (input.aimHitMine, computed in main.ts).
-export function createHud(): Hud {
+export function createHud(config: SimConfig): Hud {
   const pauseOverlay = document.getElementById('pause-overlay');
   const gameOverOverlay = document.getElementById('game-over-overlay');
   const container = document.getElementById('hud') ?? document.body;
@@ -48,10 +49,50 @@ export function createHud(): Hud {
   reticle.className = 'hidden';
   container.appendChild(reticle);
 
+  const overchargeIndicator = document.createElement('div');
+  overchargeIndicator.id = 'overcharge-indicator';
+  overchargeIndicator.className = 'hidden';
+  const overchargeText = document.createElement('span');
+  overchargeText.id = 'overcharge-text';
+  const overchargeBar = document.createElement('div');
+  overchargeBar.id = 'overcharge-bar';
+  const overchargeBarFill = document.createElement('div');
+  overchargeBarFill.id = 'overcharge-bar-fill';
+  overchargeBar.appendChild(overchargeBarFill);
+  overchargeIndicator.appendChild(overchargeText);
+  overchargeIndicator.appendChild(overchargeBar);
+  container.appendChild(overchargeIndicator);
+  let lastIndicatorText: string | null = null;
+
   return {
     sync(state: SimState, input: InputState): void {
       if (pauseOverlay) pauseOverlay.classList.toggle('hidden', input.locked || state.gameOver);
       if (gameOverOverlay) gameOverOverlay.classList.toggle('hidden', !state.gameOver);
+
+      // Overcharge / pickup-flash update before the visibility early
+      // return so the timer tracks state even while paused/dying.
+      // Hidden entirely on game over (the timer is frozen then).
+      let indicatorText: string | null = null;
+      let barFraction: number | null = null;
+      if (!state.gameOver && state.overchargeTimer > 0) {
+        indicatorText = `OVERCHARGE ${Math.ceil(state.overchargeTimer)}`;
+        barFraction = config.overchargeDuration > 0 ? state.overchargeTimer / config.overchargeDuration : 0;
+      } else if (
+        !state.gameOver &&
+        state.lastPickupReward !== null &&
+        state.time - state.lastPickupTime < 1.5
+      ) {
+        indicatorText = state.lastPickupReward === 'repair' ? 'REPAIR CELL' : 'OVERCHARGE!';
+      }
+      overchargeIndicator.classList.toggle('hidden', indicatorText === null);
+      overchargeBar.classList.toggle('hidden', barFraction === null);
+      if (indicatorText !== null && indicatorText !== lastIndicatorText) {
+        overchargeText.textContent = indicatorText;
+        lastIndicatorText = indicatorText;
+      }
+      if (barFraction !== null) {
+        overchargeBarFill.style.width = `${Math.min(Math.max(barFraction, 0), 1) * 100}%`;
+      }
 
       const visible = input.locked && !state.dying && !state.gameOver;
       noseDot.classList.toggle('hidden', !visible);

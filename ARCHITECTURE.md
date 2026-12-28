@@ -109,6 +109,30 @@ starts at wave 0 with an inactive pool (the first `stepSim` spawns
 wave 1). Mine placement uses a seeded mulberry32 RNG
 (`src/sim/rng.ts`, `SimState.rng`) for deterministic tests.
 
+## Gold Carriers & pickup pods
+From wave 2, `spawnWave` marks 1–2 distinct activated mines as Gold
+Carriers (`isGoldCarrier`, radius `goldCarrierRadius` 1.9, +200 on a
+laser kill). A laser kill — only, never a ship ram — drops a Pickup
+Pod (`src/sim/pickups.ts`, pooled, 8 slots) at the mine's bobbed
+center with the mine's drift velocity; the reward (20% repair, else
+8 s Rapid Twin-Laser Overcharge) is rolled at spawn via `state.rng`,
+so pod color is truthful before collection. Pods drift, age out at
+10 s (last 2.5 s blink), and within 13 u of the ship magnet-pull
+toward it (accel 30, damping `exp(-3.5·dt)` while pulling) until
+contact. Collection grants the full effect; laser collection
+(`checkLaserPodCollisions`, point-vs-sphere at `pickupRadius`) halves
+only the score-bearing rewards (500→250 repair at full hull,
+250→125 overcharge). Overcharge fires twin bolts at half
+`fireInterval` (0.25 s base), offset ±0.9 along ship-right and
+diverging ±0.07 rad about ship-up (`src/sim/lasers.ts`). Pods persist
+across wave clears and keep aging/drifting during the death hold
+(no magnet/collection while dying). Rendered by
+`src/render/pickups.ts` (wireframe octahedron + inner solid, tether
+line while pulling); the DOM HUD (`src/render/hud.ts`) shows the
+overcharge countdown with a draining bar and a 1.5 s pickup flash.
+Audio: rising pickup chime and a distance-scaled tractor hum
+(`src/audio/soundMath.ts`, `src/audio/sound.ts`).
+
 ## Rendering
 12 emissive face planes; outer faces have `LineSegments` grids (spacing 4 u,
 each line split into segments between adjacent grid points), core faces

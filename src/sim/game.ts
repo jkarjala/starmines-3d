@@ -7,6 +7,8 @@ import { createLasers, updateLasers } from './lasers';
 import type { Laser } from './lasers';
 import { checkLaserMineCollisions, checkShipMineCollisions, createMines, spawnWave, updateMines } from './mines';
 import type { Mine } from './mines';
+import { checkLaserPodCollisions, createPickups, updatePickups } from './pickups';
+import type { Pickup, PickupReward } from './pickups';
 import { createRng } from './rng';
 import type { Rng } from './rng';
 import { createShipScratch, integrateShip, respawnShip } from './ship';
@@ -31,6 +33,8 @@ export interface StepFlags {
   // impact speed this step (0 when the ship did not bounce).
   laserFired: boolean;
   wallBounceSpeed: number;
+  pickupCollected: PickupReward | null;
+  pickupViaLaser: boolean;
 }
 
 // One-shot render cue recorded by collisions and consumed by the
@@ -62,6 +66,10 @@ export interface SimState {
   ship: ShipState;
   lasers: Laser[];
   mines: Mine[];
+  pickups: Pickup[];
+  overchargeTimer: number;
+  lastPickupReward: PickupReward | null;
+  lastPickupTime: number;
   explosions: ExplosionEvent[];
   faces: WallFaceState[];
   score: number;
@@ -91,6 +99,10 @@ export function createSimState(config: SimConfig): SimState {
     },
     lasers: createLasers(config.laserPoolSize),
     mines: createMines(config.minePoolSize),
+    pickups: createPickups(config.pickupPoolSize),
+    overchargeTimer: 0,
+    lastPickupReward: null,
+    lastPickupTime: 0,
     explosions: createExplosions(config.explosionPoolSize),
     faces: createWallFaces(),
     score: 0,
@@ -101,7 +113,7 @@ export function createSimState(config: SimConfig): SimState {
     dying: false,
     deathTimer: 0,
     time: 0,
-    flags: { shipHitMine: false, minesDestroyed: 0, waveCleared: false, laserFired: false, wallBounceSpeed: 0 },
+    flags: { shipHitMine: false, minesDestroyed: 0, waveCleared: false, laserFired: false, wallBounceSpeed: 0, pickupCollected: null, pickupViaLaser: false },
     scratch: {
       ship: createShipScratch(),
       tmpVec: { x: 0, y: 0, z: 0 },
@@ -128,11 +140,23 @@ export function resetSim(state: SimState, config: SimConfig): void {
     const mine = state.mines[i];
     if (mine) {
       mine.active = false;
+      mine.isGoldCarrier = false;
       mine.velocity.x = 0;
       mine.velocity.y = 0;
       mine.velocity.z = 0;
     }
   }
+  for (let i = 0; i < state.pickups.length; i++) {
+    const pod = state.pickups[i];
+    if (pod) {
+      pod.active = false;
+      pod.pulling = false;
+      pod.age = 0;
+    }
+  }
+  state.overchargeTimer = 0;
+  state.lastPickupReward = null;
+  state.lastPickupTime = 0;
   for (let i = 0; i < state.explosions.length; i++) {
     const explosion = state.explosions[i];
     if (explosion) explosion.active = false;
@@ -150,6 +174,8 @@ export function resetSim(state: SimState, config: SimConfig): void {
   state.flags.waveCleared = false;
   state.flags.laserFired = false;
   state.flags.wallBounceSpeed = 0;
+  state.flags.pickupCollected = null;
+  state.flags.pickupViaLaser = false;
   for (let i = 0; i < state.faces.length; i++) {
     const face = state.faces[i];
     if (face) {
@@ -200,6 +226,8 @@ export function stepSim(state: SimState, input: InputState, dt: number, config: 
   state.flags.waveCleared = false;
   state.flags.laserFired = false;
   state.flags.wallBounceSpeed = 0;
+  state.flags.pickupCollected = null;
+  state.flags.pickupViaLaser = false;
 
   // Death sequence: hold the ship at the impact point (camera stays
   // focused on the explosion) until deathTimer expires, then respawn.
@@ -207,6 +235,7 @@ export function stepSim(state: SimState, input: InputState, dt: number, config: 
   if (state.dying) {
     state.deathTimer -= dt;
     updateMines(state, dt, config);
+    updatePickups(state, dt, config);
     ageFlashes(state, dt, config);
     if (state.deathTimer <= 0) {
       respawnShip(state.ship, config);
@@ -224,10 +253,15 @@ export function stepSim(state: SimState, input: InputState, dt: number, config: 
   state.scratch.bounce.speed = 0;
   collideArenaSphere(state.ship.position, state.ship.velocity, config.arena.shipRadius, config.arena, state.faces, state.scratch.bounce);
   state.flags.wallBounceSpeed = state.scratch.bounce.speed;
+  if (state.overchargeTimer > 0) {
+    state.overchargeTimer = Math.max(0, state.overchargeTimer - dt);
+  }
   updateLasers(state, input, dt, config);
   updateMines(state, dt, config);
   checkLaserMineCollisions(state, config);
+  checkLaserPodCollisions(state, config);
   checkShipMineCollisions(state, config);
+  updatePickups(state, dt, config);
   // Wave clear: every mine inactive (and not game over) advances to
   // the next wave. This also spawns wave 1 on the first step from a
   // fresh createSimState (wave 0, empty pool); resetSim already
