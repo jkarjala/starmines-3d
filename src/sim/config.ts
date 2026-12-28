@@ -37,9 +37,12 @@ export interface SimConfig {
   pickupMagnetAccel: number;
   pickupMagnetDamping: number;
   pickupRepairChance: number;
+  pickupRepairMinWave: number;
   pickupRepairScore: number;
   pickupOverchargeScore: number;
   overchargeDuration: number;
+  overchargeStackIncrement: number;
+  overchargeMaxDuration: number;
   overchargeBoltOffset: number;
   laserSpeed: number;
   laserLife: number;
@@ -80,10 +83,13 @@ export const DEFAULT_CONFIG: SimConfig = {
   pickupMagnetRange: 13,
   pickupMagnetAccel: 30,
   pickupMagnetDamping: 3.5,
-  pickupRepairChance: 0.2,
+  pickupRepairChance: 0.25,
+  pickupRepairMinWave: 6,
   pickupRepairScore: 500,
   pickupOverchargeScore: 250,
   overchargeDuration: 15,
+  overchargeStackIncrement: 5,
+  overchargeMaxDuration: 60,
   overchargeBoltOffset: 0.9,
   laserSpeed: 90,
   laserLife: 1.2,
@@ -112,3 +118,7 @@ export const DEFAULT_CONFIG: SimConfig = {
     outerGridProximityIntensity: 0.04,
   },
 };
+
+export function overchargeDurationForCount(config: SimConfig, count: number): number {
+  return Math.min(config.overchargeMaxDuration, config.overchargeDuration + config.overchargeStackIncrement * count);
+}

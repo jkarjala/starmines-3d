@@ -295,7 +295,7 @@ export function checkLaserMineCollisions(state: SimState, config: SimConfig): vo
             state,
             state.scratch.tmpVec,
             mine.velocity,
-            state.rng.next() < config.pickupRepairChance ? 'repair' : 'overcharge',
+            state.wave >= config.pickupRepairMinWave && state.rng.next() < config.pickupRepairChance ? 'repair' : 'overcharge',
           );
         } else {
           state.score += config.scorePerMine;

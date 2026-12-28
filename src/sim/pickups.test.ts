@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_CONFIG } from './config';
+import { DEFAULT_CONFIG, overchargeDurationForCount } from './config';
 import { createSimState, resetSim, stepSim } from './game';
 import { createInputState } from './input';
 import { checkLaserMineCollisions, spawnWave } from './mines';
@@ -72,6 +72,7 @@ describe('Gold Carrier laser kill', () => {
 
   it('repair roll below pickupRepairChance drops a repair pod', () => {
     const state = createSimState(DEFAULT_CONFIG);
+    state.wave = 6;
     state.rng = { next: () => 0.1 };
     const mine = state.mines[0];
     const laser = state.lasers[0];
@@ -113,7 +114,7 @@ describe('updatePickups', () => {
     pod.position = { x: 0, y: 0, z: 28 };
     updatePickups(state, dt, DEFAULT_CONFIG);
     expect(pod.active).toBe(false);
-    expect(state.overchargeTimer).toBe(DEFAULT_CONFIG.overchargeDuration);
+    expect(state.overchargeTimer).toBe(overchargeDurationForCount(DEFAULT_CONFIG, 1));
     expect(state.score).toBe(DEFAULT_CONFIG.pickupOverchargeScore);
     expect(state.flags.pickupCollected).toBe('overcharge');
   });
@@ -179,7 +180,7 @@ describe('collectPickup', () => {
     if (!fullPod) return;
     collectPickup(full, DEFAULT_CONFIG, fullPod, false);
     expect(full.hull).toBe(DEFAULT_CONFIG.startHull);
-    expect(full.score).toBe(DEFAULT_CONFIG.pickupRepairScore);
+    expect(full.score).toBe(DEFAULT_CONFIG.pickupRepairScore * 2);
   });
 
   it('laser collection awards half score but grants the full effect', () => {
@@ -195,7 +196,7 @@ describe('collectPickup', () => {
     expect(laser.active).toBe(false);
     expect(pod.active).toBe(false);
     expect(state.score).toBe(Math.floor(DEFAULT_CONFIG.pickupOverchargeScore / 2));
-    expect(state.overchargeTimer).toBe(DEFAULT_CONFIG.overchargeDuration);
+    expect(state.overchargeTimer).toBe(overchargeDurationForCount(DEFAULT_CONFIG, 1));
     expect(state.flags.pickupViaLaser).toBe(true);
 
     const repairState = createSimState(DEFAULT_CONFIG);
@@ -207,7 +208,7 @@ describe('collectPickup', () => {
     repairLaser.position = { x: 20, y: 0, z: 0 };
     repairLaser.life = 1;
     checkLaserPodCollisions(repairState, DEFAULT_CONFIG);
-    expect(repairState.score).toBe(Math.floor(DEFAULT_CONFIG.pickupRepairScore / 2));
+    expect(repairState.score).toBe(Math.floor((DEFAULT_CONFIG.pickupRepairScore * 2) / 2));
     expect(repairState.hull).toBe(DEFAULT_CONFIG.startHull);
   });
 
@@ -231,7 +232,139 @@ describe('collectPickup', () => {
     const pod = state.pickups[0];
     if (!pod) return;
     collectPickup(state, DEFAULT_CONFIG, pod, false);
-    expect(state.overchargeTimer).toBe(DEFAULT_CONFIG.overchargeDuration);
+    expect(state.overchargeTimer).toBe(overchargeDurationForCount(DEFAULT_CONFIG, 1));
+  });
+
+  it('stacks overcharge duration by 5s per pickup, capped at 60s', () => {
+    const state = createSimState(DEFAULT_CONFIG);
+    for (let count = 1; count <= 11; count++) {
+      if (count === 2) state.overchargeTimer = 1; // partially elapsed: refresh, not add
+      spawnPickup(state, { x: 20, y: 0, z: 0 }, { x: 0, y: 0, z: 0 }, 'overcharge');
+      const pod = state.pickups[0];
+      if (!pod) return;
+      collectPickup(state, DEFAULT_CONFIG, pod, false);
+      expect(state.overchargePickups).toBe(count);
+      expect(state.overchargeTimer).toBe(overchargeDurationForCount(DEFAULT_CONFIG, count));
+    }
+    expect(state.overchargeTimer).toBe(DEFAULT_CONFIG.overchargeMaxDuration);
+  });
+
+  it('overcharge level persists across waves and resets only on resetSim', () => {
+    const state = createSimState(DEFAULT_CONFIG);
+    resetSim(state, DEFAULT_CONFIG);
+    spawnPickup(state, { x: 20, y: 0, z: 0 }, { x: 0, y: 0, z: 0 }, 'overcharge');
+    const pod = state.pickups[0];
+    if (!pod) return;
+    collectPickup(state, DEFAULT_CONFIG, pod, false);
+    expect(state.overchargePickups).toBe(1);
+    expect(state.overchargeTimer).toBe(20);
+    for (const mine of state.mines) mine.active = false;
+    stepSim(state, createInputState(), dt, DEFAULT_CONFIG);
+    expect(state.wave).toBe(2);
+    expect(state.overchargePickups).toBe(1);
+    spawnPickup(state, { x: 20, y: 0, z: 0 }, { x: 0, y: 0, z: 0 }, 'overcharge');
+    const nextPod = state.pickups[0];
+    if (!nextPod) return;
+    collectPickup(state, DEFAULT_CONFIG, nextPod, false);
+    expect(state.overchargePickups).toBe(2);
+    expect(state.overchargeTimer).toBe(25);
+    resetSim(state, DEFAULT_CONFIG);
+    expect(state.overchargePickups).toBe(0);
+    expect(state.overchargeTimer).toBe(0);
+  });
+
+  it('full-hull repair sets the bonus flag and doubles points; other collections clear it', () => {
+    const contact = createSimState(DEFAULT_CONFIG);
+    spawnPickup(contact, { x: 20, y: 0, z: 0 }, { x: 0, y: 0, z: 0 }, 'repair');
+    const contactPod = contact.pickups[0];
+    if (!contactPod) return;
+    collectPickup(contact, DEFAULT_CONFIG, contactPod, false);
+    expect(contact.lastPickupFullHullBonus).toBe(true);
+    expect(contact.score).toBe(1000);
+
+    const laserState = createSimState(DEFAULT_CONFIG);
+    spawnPickup(laserState, { x: 20, y: 0, z: 0 }, { x: 0, y: 0, z: 0 }, 'repair');
+    const laserPod = laserState.pickups[0];
+    const laser = laserState.lasers[0];
+    if (!laserPod || !laser) return;
+    laser.active = true;
+    laser.position = { x: 20, y: 0, z: 0 };
+    laser.life = 1;
+    checkLaserPodCollisions(laserState, DEFAULT_CONFIG);
+    expect(laserState.lastPickupFullHullBonus).toBe(true);
+    expect(laserState.score).toBe(500);
+
+    // Stale bonus must not survive a damaged-hull repair or an overcharge.
+    contact.hull = 1;
+    spawnPickup(contact, { x: 20, y: 0, z: 0 }, { x: 0, y: 0, z: 0 }, 'repair');
+    const damagedPod = contact.pickups[0];
+    if (!damagedPod) return;
+    collectPickup(contact, DEFAULT_CONFIG, damagedPod, false);
+    expect(contact.lastPickupFullHullBonus).toBe(false);
+    expect(contact.hull).toBe(2);
+
+    contact.lastPickupFullHullBonus = true;
+    spawnPickup(contact, { x: 20, y: 0, z: 0 }, { x: 0, y: 0, z: 0 }, 'overcharge');
+    const overchargePod = contact.pickups[0];
+    if (!overchargePod) return;
+    collectPickup(contact, DEFAULT_CONFIG, overchargePod, false);
+    expect(contact.lastPickupFullHullBonus).toBe(false);
+  });
+});
+
+describe('overchargeDurationForCount', () => {
+  it('is base + increment per count, capped at the maximum', () => {
+    expect(overchargeDurationForCount(DEFAULT_CONFIG, 0)).toBe(15);
+    expect(overchargeDurationForCount(DEFAULT_CONFIG, 1)).toBe(20);
+    expect(overchargeDurationForCount(DEFAULT_CONFIG, 2)).toBe(25);
+    expect(overchargeDurationForCount(DEFAULT_CONFIG, 9)).toBe(60);
+    expect(overchargeDurationForCount(DEFAULT_CONFIG, 10)).toBe(60);
+  });
+});
+
+describe('Gold Carrier drop wave gate', () => {
+  function dropReward(wave: number, roll: number): { reward: string | undefined; rngCalls: number } {
+    const state = createSimState(DEFAULT_CONFIG);
+    state.wave = wave;
+    let rngCalls = 0;
+    state.rng = {
+      next: () => {
+        rngCalls++;
+        return roll;
+      },
+    };
+    const mine = state.mines[0];
+    const laser = state.lasers[0];
+    if (!mine || !laser) return { reward: undefined, rngCalls };
+    mine.active = true;
+    mine.isGoldCarrier = true;
+    mine.radius = DEFAULT_CONFIG.goldCarrierRadius;
+    mine.spawnAge = Number.POSITIVE_INFINITY;
+    mine.position = { x: 10, y: 0, z: 0 };
+    mine.velocity = { x: 1, y: 2, z: 3 };
+    laser.active = true;
+    laser.position = { x: 10, y: 0, z: 0 };
+    laser.life = 1;
+    checkLaserMineCollisions(state, DEFAULT_CONFIG);
+    return { reward: state.pickups.find((p) => p.active)?.reward, rngCalls };
+  }
+
+  it('waves 2-5 always drop overcharge and consume no RNG roll', () => {
+    for (const wave of [2, 3, 4, 5]) {
+      const { reward, rngCalls } = dropReward(wave, 0.1);
+      expect(reward).toBe('overcharge');
+      expect(rngCalls).toBe(0);
+    }
+  });
+
+  it('wave 6 drops repair below pickupRepairChance', () => {
+    expect(dropReward(6, 0.1).reward).toBe('repair');
+    expect(dropReward(6, 0.24).reward).toBe('repair');
+  });
+
+  it('wave 6 drops overcharge at or above pickupRepairChance (strict <)', () => {
+    expect(dropReward(6, 0.25).reward).toBe('overcharge');
+    expect(dropReward(6, 0.9).reward).toBe('overcharge');
   });
 });
 
@@ -240,11 +373,15 @@ describe('resetSim pickups', () => {
     const state = createSimState(DEFAULT_CONFIG);
     spawnPickup(state, { x: 20, y: 0, z: 0 }, { x: 0, y: 0, z: 0 }, 'repair');
     state.overchargeTimer = 5;
+    state.overchargePickups = 3;
     state.lastPickupReward = 'repair';
+    state.lastPickupFullHullBonus = true;
     state.mines[0]!.isGoldCarrier = true;
     resetSim(state, DEFAULT_CONFIG);
     expect(state.pickups.every((p) => !p.active)).toBe(true);
     expect(state.overchargeTimer).toBe(0);
+    expect(state.overchargePickups).toBe(0);
+    expect(state.lastPickupFullHullBonus).toBe(false);
     expect(state.lastPickupReward).toBeNull();
     expect(state.mines.every((m) => !m.isGoldCarrier)).toBe(true);
   });

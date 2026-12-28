@@ -69,8 +69,10 @@ export interface SimState {
   mines: Mine[];
   pickups: Pickup[];
   overchargeTimer: number;
+  overchargePickups: number;
   lastPickupReward: PickupReward | null;
   lastPickupTime: number;
+  lastPickupFullHullBonus: boolean;
   explosions: ExplosionEvent[];
   faces: WallFaceState[];
   score: number;
@@ -102,8 +104,10 @@ export function createSimState(config: SimConfig): SimState {
     mines: createMines(config.minePoolSize),
     pickups: createPickups(config.pickupPoolSize),
     overchargeTimer: 0,
+    overchargePickups: 0,
     lastPickupReward: null,
     lastPickupTime: 0,
+    lastPickupFullHullBonus: false,
     explosions: createExplosions(config.explosionPoolSize),
     faces: createWallFaces(),
     score: 0,
@@ -158,8 +162,10 @@ export function resetSim(state: SimState, config: SimConfig, startWave = 1): voi
     }
   }
   state.overchargeTimer = 0;
+  state.overchargePickups = 0;
   state.lastPickupReward = null;
   state.lastPickupTime = 0;
+  state.lastPickupFullHullBonus = false;
   for (let i = 0; i < state.explosions.length; i++) {
     const explosion = state.explosions[i];
     if (explosion) explosion.active = false;

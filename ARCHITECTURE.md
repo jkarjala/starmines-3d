@@ -128,16 +128,27 @@ From wave 2, `spawnWave` marks 1–2 distinct activated mines as Gold
 Carriers (`isGoldCarrier`, radius `goldCarrierRadius` 1.9, +200 on a
 laser kill). A laser kill — only, never a ship ram — drops a Pickup
 Pod (`src/sim/pickups.ts`, pooled, 8 slots) at the mine's bobbed
-center with the mine's drift velocity; the reward (20% repair, else
-8 s Rapid Twin-Laser Overcharge) is rolled at spawn via `state.rng`,
-so pod color is truthful before collection. Pods drift, age out at
-10 s (last 2.5 s blink), and within 13 u of the ship magnet-pull
+center with the mine's drift velocity; the reward is rolled at spawn
+via `state.rng`, so pod color is truthful before collection. Waves
+< 6 (`pickupRepairMinWave`) always drop overcharge and consume no RNG
+roll (short-circuit); waves ≥ 6 drop repair with 25%
+(`pickupRepairChance`) chance, else overcharge. Pods drift, age out at
+15 s (last 2.5 s blink), and within 13 u of the ship magnet-pull
 toward it (accel 30, damping `exp(-3.5·dt)` while pulling) until
 contact; once tethered, the pull persists even if the ship leaves
 capture range, until expiry, collection, or dying. Collection grants the full effect; laser collection
 (`checkLaserPodCollisions`, point-vs-sphere at `pickupRadius`) halves
-only the score-bearing rewards (500→250 repair at full hull,
-250→125 overcharge). Overcharge fires twin bolts at half
+only the score-bearing rewards (1000→500 repair at full hull,
+250→125 overcharge). Repair at damaged hull restores +1 hull for 0
+points; at full hull it pays double (`pickupRepairScore` × 2) and sets
+`lastPickupFullHullBonus`, so the HUD shows `BONUS FOR EXTRA REPAIR
+CELL` for the 1.5 s flash window, overriding the overcharge
+countdown/bar. Overcharge stacks permanently for the run:
+`SimState.overchargePickups` increments per collection and the grant
+is `overchargeDurationForCount` = `min(60, 15 + 5 × count)` (1st = 20 s,
+9th+ = 60 s), persisting across waves and death/respawn; only
+`createSimState`/`resetSim` reset it. The HUD bar uses the same helper
+as its denominator. Overcharge fires twin bolts at half
 `fireInterval` (0.25 s base), offset ±0.9 along ship-right, each
 aimed from its own spawn position at `input.aimTargetPoint` so both
 converge on the reticle target (`src/sim/lasers.ts`). Pods persist

@@ -1,4 +1,5 @@
 import { collideArenaSphere } from './arena';
+import { overchargeDurationForCount } from './config';
 import type { SimConfig } from './config';
 import type { SimState } from './game';
 import type { Vec3 } from './vec3';
@@ -66,11 +67,16 @@ export function collectPickup(state: SimState, config: SimConfig, pod: Pickup, v
   if (pod.reward === 'repair') {
     if (state.hull < config.startHull) {
       state.hull += 1;
+      state.lastPickupFullHullBonus = false;
     } else {
-      state.score += viaLaser ? Math.floor(config.pickupRepairScore / 2) : config.pickupRepairScore;
+      const bonus = config.pickupRepairScore * 2;
+      state.score += viaLaser ? Math.floor(bonus / 2) : bonus;
+      state.lastPickupFullHullBonus = true;
     }
   } else {
-    state.overchargeTimer = config.overchargeDuration;
+    state.overchargePickups += 1;
+    state.overchargeTimer = overchargeDurationForCount(config, state.overchargePickups);
+    state.lastPickupFullHullBonus = false;
     state.score += viaLaser ? Math.floor(config.pickupOverchargeScore / 2) : config.pickupOverchargeScore;
   }
 }

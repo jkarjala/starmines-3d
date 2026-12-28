@@ -1,3 +1,4 @@
+import { overchargeDurationForCount } from '../sim/config';
 import type { SimConfig } from '../sim/config';
 import type { SimState } from '../sim/game';
 import type { InputState } from '../sim/input';
@@ -74,9 +75,13 @@ export function createHud(config: SimConfig): Hud {
       // Hidden entirely on game over (the timer is frozen then).
       let indicatorText: string | null = null;
       let barFraction: number | null = null;
-      if (!state.gameOver && state.overchargeTimer > 0) {
+      if (!state.gameOver && state.lastPickupFullHullBonus && state.time - state.lastPickupTime < 1.5) {
+        indicatorText = 'BONUS FOR EXTRA REPAIR CELL';
+        barFraction = null;
+      } else if (!state.gameOver && state.overchargeTimer > 0) {
         indicatorText = `OVERCHARGE ${Math.ceil(state.overchargeTimer)}`;
-        barFraction = config.overchargeDuration > 0 ? state.overchargeTimer / config.overchargeDuration : 0;
+        const duration = overchargeDurationForCount(config, state.overchargePickups);
+        barFraction = duration > 0 ? state.overchargeTimer / duration : 0;
       } else if (
         !state.gameOver &&
         state.lastPickupReward !== null &&
