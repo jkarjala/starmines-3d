@@ -5,6 +5,22 @@ import type { Vec3 } from './vec3';
 // into it (see pointerLockInput); ship steering is proportional to it.
 export const CURSOR_SENSITIVITY = 0.0025; // cursor units per pixel
 
+// Touch stick: displacement from the finger-down anchor beyond this
+// (px) sets the corresponding thrust/strafe boolean.
+export const TOUCH_STICK_DEADZONE_PX = 12;
+
+// Touch aim: cursor units per px for right-half drag deltas (~1.6x mouse).
+export const TOUCH_AIM_SENSITIVITY = 0.004;
+
+// A right-half tap fires only if released within this duration and
+// displacement from the anchor.
+export const TAP_MAX_DURATION_MS = 250;
+export const TAP_MAX_MOVEMENT_PX = 12;
+
+// How long a tap pulses `firing` (the 0.125 s fireInterval prevents
+// duplicate lasers from a single pulse).
+export const TAP_FIRE_PULSE_MS = 50;
+
 // |aim| below this (per axis) produces zero turn rate, so flying
 // straight is effortless. Values in [deadzone, 1] rescale to [0, 1].
 export const AIM_DEADZONE = 0.06;
@@ -47,6 +63,9 @@ export interface InputState {
   aimHitMine: boolean;
   aimHitMineIndex: number;
   locked: boolean;
+  // Set on first touch (see src/input/touchInput.ts); used only for the
+  // controls-hint text swap.
+  touchMode: boolean;
 }
 
 export function createInputState(): InputState {
@@ -70,6 +89,7 @@ export function createInputState(): InputState {
     aimHitMine: false,
     aimHitMineIndex: -1,
     locked: false,
+    touchMode: false,
   };
 }
 
@@ -97,6 +117,7 @@ export function resetInputState(input: InputState): void {
   input.aimHitMine = false;
   input.aimHitMineIndex = -1;
   input.locked = false;
+  input.touchMode = false;
 }
 
 // Accumulate one mouse movement into the virtual cursor and clamp the
@@ -111,6 +132,32 @@ export function applyAimDelta(input: InputState, dx: number, dy: number, sensiti
     input.aimX /= len;
     input.aimY /= len;
   }
+}
+
+// Map a left-half touch displacement from its anchor to the four
+// thrust/strafe booleans. Screen coords: dy negative = finger up.
+// Both axes are independent, so diagonals work. Pure, no allocation.
+export function applyTouchStick(
+  input: InputState,
+  dx: number,
+  dy: number,
+  deadzone: number = TOUCH_STICK_DEADZONE_PX,
+): void {
+  input.forward = dy < -deadzone;
+  input.back = dy > deadzone;
+  input.strafeLeft = dx < -deadzone;
+  input.strafeRight = dx > deadzone;
+}
+
+// Whether a right-half touch counts as a tap: strictly under both
+// bounds.
+export function isTap(
+  durationMs: number,
+  maxDisplacementPx: number,
+  maxDurationMs: number = TAP_MAX_DURATION_MS,
+  maxMovementPx: number = TAP_MAX_MOVEMENT_PX,
+): boolean {
+  return durationMs < maxDurationMs && maxDisplacementPx < maxMovementPx;
 }
 
 // Deadzone + rescale for one cursor axis: |v| < deadzone -> 0,

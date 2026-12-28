@@ -2,7 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
     <title>StarMines 3D</title>
     <link rel="stylesheet" href="/src/style.css" />
   </head>
@@ -15,13 +15,38 @@
       </div>
       <div id="pause-overlay">
         <div class="overlay-title">PAUSED</div>
-        <div class="overlay-text">Click the canvas to resume</div>
+        <div class="overlay-text">Click or touch the canvas to resume</div>
       </div>
       <div id="game-over-overlay" class="hidden">
         <div class="overlay-title">GAME OVER</div>
         <div class="overlay-text">Press Enter to restart</div>
       </div>
     </div>
+    <button id="fullscreen-button" type="button" aria-label="Enter fullscreen"
+            aria-pressed="false" title="Enter fullscreen">
+      <svg class="icon-expand" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+           stroke-width="2" stroke-linecap="round" aria-hidden="true">
+        <path d="M4 10 V4 H10" />
+        <path d="M4 4 L10 10" />
+        <path d="M20 10 V4 H14" />
+        <path d="M20 4 L14 10" />
+        <path d="M4 14 V20 H10" />
+        <path d="M4 20 L10 14" />
+        <path d="M20 14 V20 H14" />
+        <path d="M20 20 L14 14" />
+      </svg>
+      <svg class="icon-compress" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+           stroke-width="2" stroke-linecap="round" aria-hidden="true">
+        <path d="M10 4 V10 H4" />
+        <path d="M4 4 L10 10" />
+        <path d="M14 4 V10 H20" />
+        <path d="M20 4 L14 10" />
+        <path d="M10 20 V14 H4" />
+        <path d="M4 20 L10 14" />
+        <path d="M14 20 V14 H20" />
+        <path d="M20 20 L14 14" />
+      </svg>
+    </button>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

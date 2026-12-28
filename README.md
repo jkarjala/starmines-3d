@@ -18,6 +18,14 @@ npm run dev
 
 Open the URL printed by Vite, then click the canvas to lock the pointer and fly.
 
+`npm run dev` listens on all interfaces, so it is also reachable from other
+devices on the local network (e.g. a phone for touch-control debugging).
+Find this machine's LAN IP (`ipconfig` on Windows) and open
+`http://<LAN-IP>:5173` on a device on the same network. The first run may
+trigger a Windows Firewall prompt for `node.exe` — allow private-network
+access. `npm run preview` likewise listens on all interfaces at
+`http://<LAN-IP>:4173`.
+
 ## Build
 
 ```sh
@@ -59,6 +67,23 @@ game is published at
 | Enter      | Restart after game over       |
 | Esc        | Release pointer lock (pause)  |
 | M          | Mute / unmute sound           |
+| Top-right button | Toggle fullscreen       |
+
+### Touch controls
+
+| Input                    | Action                        |
+| ------------------------ | ----------------------------- |
+| Left-half drag up/down   | Thrust forward / reverse      |
+| Left-half drag left/right| Strafe left / right           |
+| Left-half release        | Brake (until next left touch) |
+| Right-half drag          | Move gimbal cursor (aim)      |
+| Right-half tap           | Fire laser                    |
+
+Touch reuses the same gimbal cursor as the mouse, so aiming and firing
+behave the same. Up/down (R/F), roll (Q/E), auto-level (T), sightline
+(L), and mute (M) are keyboard-only. The controls hint swaps to touch
+instructions on first touch, and the fullscreen button is hidden while
+the pointer is locked (Esc unlocks, then it reappears).
 
 The ship drifts with no passive drag. Walls and the inner core bounce elastically
 and flash; walls glow brighter as you approach them. Outer-wall bounces send an

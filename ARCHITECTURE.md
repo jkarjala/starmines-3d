@@ -10,6 +10,25 @@ Neon wireframe aesthetic. Fixed-timestep simulation decoupled from rendering.
   Mutable `{x,y,z}` / `{x,y,z,w}` structs with out-param functions; no
   allocations in `stepSim` hot loop (preallocated `SimState.scratch`, pools).
 - `src/input/` — DOM/pointer-lock → `InputState` only. No physics.
+  `PointerLockInput` handles keyboard/mouse; `TouchInput`
+  (`src/input/touchInput.ts`) handles touch/pen pointers alongside it,
+  writing the same boolean `InputState` and gimbal cursor so the sim,
+  HUD, and sound need no touch-specific paths. The first tracked touch
+  sets `input.locked = true` (reusing the pointer-lock activation, so
+  the sim loop, aim convergence, HUD, and pause overlay work
+  unchanged) and `input.touchMode = true` (hint text only). Pointers
+  are tracked per `pointerId` by screen half: the left half is a
+  digital stick anchored at touch-down (`applyTouchStick` in
+  `src/sim/input.ts`, 12 px deadzone, both axes independent), and
+  releasing it clears the stick booleans and sets `brake = true`
+  until the next left touch; the right half feeds drag deltas into
+  `applyAimDelta` at `TOUCH_AIM_SENSITIVITY`, and a tap
+  (`isTap`: < 250 ms and < 12 px) pulses `firing` for 50 ms while
+  dragging never fires. A second pointer on an occupied half is
+  ignored, and game-over touches are left untracked so `main.ts`
+  resets on its own `pointerdown` listener. A minimal stick
+  origin/knob indicator (`#touch-stick-base`/`#touch-stick-knob`)
+  shows only while the left half is held.
 - `src/render/` — reads `SimState`, updates Three.js meshes/pools. No physics.
 - `src/audio/` — zero-dependency WebAudio synthesis only. Reads
   `SimState`/`InputState`, no Three.js, no physics. Pure effect
@@ -17,7 +36,10 @@ Neon wireframe aesthetic. Fixed-timestep simulation decoupled from rendering.
   them into oscillators/filters.
 - `src/main.ts` — fixed-step accumulator (`dt = 1/60`, frame delta clamped
   to `0.05s`), pointer-lock pause, render sync, sound `step()` per sim
-  tick and `sync()` per frame.
+  tick and `sync()` per frame. Also wires the top-right fullscreen button
+  (document-element fullscreen, icon synced only from `fullscreenchange`,
+  hidden while pointer-locked since the cursor is hidden and it is
+  unreachable).
 
 ## Arena
 Outer box half-extents ±40, solid inner core ±10, ship radius 1.2.

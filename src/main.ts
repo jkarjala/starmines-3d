@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import './style.css';
 import { createSoundEngine } from './audio/sound';
 import { PointerLockInput } from './input/pointerLockInput';
+import { TouchInput } from './input/touchInput';
 import { createArenaRenderer } from './render/arena';
 import { createChaseCamera } from './render/camera';
 import { createCoreHud } from './render/coreHud';
@@ -44,6 +45,27 @@ pointerLockInput.attach(renderer.domElement, input, config.cursorSensitivity);
 
 const sound = createSoundEngine(config);
 
+const touchInput = new TouchInput();
+touchInput.attach(renderer.domElement, input, {
+  onActivate: () => {
+    sound.ensure();
+    const hint = document.getElementById('controls-hint');
+    if (hint) hint.textContent = 'Left drag: thrust/strafe · release: brake · Right drag: aim · Tap: fire';
+  },
+  isGameOver: () => state.gameOver,
+});
+
+// Touch tap on game over restarts (TouchInput leaves game-over touches
+// untracked, so this listener owns the reset).
+window.addEventListener('pointerdown', (event) => {
+  if (event.pointerType !== 'touch' || !state.gameOver) return;
+  resetSim(state, config);
+  input.aimX = 0;
+  input.aimY = 0;
+  input.firing = false;
+  input.locked = true;
+});
+
 renderer.domElement.addEventListener('click', () => {
   // AudioContext creation/resume needs a user gesture.
   sound.ensure();
@@ -76,6 +98,35 @@ window.addEventListener('keydown', (event) => {
 window.addEventListener('resize', () => {
   resize(window.innerWidth, window.innerHeight);
 });
+
+// Fullscreen toggle: document (not #app/canvas) so the HUD stays visible.
+// State is synced only from fullscreenchange; the click never requests
+// pointer lock or resets the sim.
+const fullscreenButton = document.getElementById('fullscreen-button');
+if (fullscreenButton && typeof document.documentElement.requestFullscreen !== 'function') {
+  fullscreenButton.classList.add('hidden');
+} else if (fullscreenButton) {
+  fullscreenButton.addEventListener('click', () => {
+    if (document.fullscreenElement) {
+      document.exitFullscreen().catch(() => { /* fullscreenchange resyncs */ });
+    } else {
+      document.documentElement.requestFullscreen().catch(() => { /* fullscreenchange resyncs */ });
+    }
+  });
+  document.addEventListener('fullscreenchange', () => {
+    const isFullscreen = document.fullscreenElement !== null;
+    fullscreenButton.classList.toggle('is-fullscreen', isFullscreen);
+    fullscreenButton.setAttribute('aria-pressed', String(isFullscreen));
+    fullscreenButton.setAttribute('aria-label', isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen');
+    fullscreenButton.title = isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen';
+  });
+  // Unreachable while pointer-locked (cursor hidden): hide it, including
+  // the exit/minimize state, and restore it on unlock. Touch sets
+  // input.locked without a pointer-lock element, so it stays tappable.
+  document.addEventListener('pointerlockchange', () => {
+    fullscreenButton.classList.toggle('hidden', document.pointerLockElement !== null);
+  });
+}
 
 let lastTime = performance.now();
 let accumulator = 0;
