@@ -19,7 +19,7 @@ import type { AimResult } from './render/aim';
 import { DEFAULT_CONFIG } from './sim/config';
 import { createSimState, resetSim, stepSim } from './sim/game';
 import { AIM_CONE_MAX_ANGLE, MAX_LASER_RANGE } from './sim/input';
-import { createInputState } from './sim/input';
+import { clearTransientInput, createInputState } from './sim/input';
 import type { Vec3 } from './sim/vec3';
 
 const config = DEFAULT_CONFIG;
@@ -133,6 +133,36 @@ if (fullscreenButton && typeof document.documentElement.requestFullscreen !== 'f
 let lastTime = performance.now();
 let accumulator = 0;
 let wasDying = false;
+
+// Auto-pause when the tab/window leaves the foreground. Desktop already
+// pauses via pointer-lock exit, but touch never unlocks, so without
+// this the sim kept its `locked` state and resumed with stuck inputs
+// (a finger released while hidden never delivered pointerup). Unlocking
+// stops stepping in frame() and shows the pause overlay; resume still
+// requires a click (pointer lock) or touch, as before.
+function pauseGame(): void {
+  if (document.pointerLockElement) document.exitPointerLock();
+  input.locked = false;
+  clearTransientInput(input);
+  touchInput.releaseAll();
+  accumulator = 0;
+  lastTime = performance.now();
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    pauseGame();
+  } else {
+    // No catch-up burst for the hidden interval; resume needs input.
+    lastTime = performance.now();
+    accumulator = 0;
+  }
+});
+window.addEventListener('blur', pauseGame);
+window.addEventListener('pagehide', pauseGame);
+window.addEventListener('focus', () => {
+  lastTime = performance.now();
+  accumulator = 0;
+});
 
 // Render interpolation: the sim advances at a fixed 60 Hz, but the display
 // may refresh faster (e.g. 240 Hz), so sim-driven visuals would otherwise

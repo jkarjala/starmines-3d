@@ -90,6 +90,18 @@ export class TouchInput {
     this.activated = false;
   }
 
+  // Drop every tracked pointer, pending tap-fire pulse, and the stick
+  // display. Called on auto-pause (tab switch / window blur) so a
+  // finger released off-screen cannot leave thrust or fire stuck on.
+  releaseAll(): void {
+    if (this.fireTimer !== null) {
+      clearTimeout(this.fireTimer);
+      this.fireTimer = null;
+    }
+    this.pointers.clear();
+    this.hideStick();
+  }
+
   private onPointerDown = (event: PointerEvent): void => {
     const input = this.input;
     if (!input || !isTouchOrPen(event)) return;
@@ -107,9 +119,11 @@ export class TouchInput {
     }
 
     event.preventDefault();
+    // Re-lock after an auto-pause (tab switch / blur): `activated` only
+    // gates the one-time onActivate callback, not resuming.
+    if (!input.locked) input.locked = true;
     if (!this.activated) {
       this.activated = true;
-      input.locked = true;
       input.touchMode = true;
       this.options.onActivate?.();
     }

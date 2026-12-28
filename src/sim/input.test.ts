@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyTouchStick, createInputState, isTap, resetInputState } from './input';
+import { applyTouchStick, clearTransientInput, createInputState, isTap, resetInputState } from './input';
 
 describe('InputState sightline debug flag', () => {
   it('laser sight is hidden by default', () => {
@@ -11,6 +11,47 @@ describe('InputState sightline debug flag', () => {
     input.showSightline = true;
     resetInputState(input);
     expect(input.showSightline).toBe(false);
+  });
+});
+
+describe('clearTransientInput', () => {
+  it('clears thrust, brake, fire, and aim but keeps preferences and lock', () => {
+    const input = createInputState();
+    input.forward = true;
+    input.back = true;
+    input.strafeLeft = true;
+    input.strafeRight = true;
+    input.up = true;
+    input.down = true;
+    input.rollLeft = true;
+    input.rollRight = true;
+    input.brake = true;
+    input.firing = true;
+    input.aimX = 0.5;
+    input.aimY = -0.5;
+    input.autoLevel = true;
+    input.showSightline = true;
+    input.touchMode = true;
+    input.locked = true;
+
+    clearTransientInput(input);
+
+    expect(input.forward).toBe(false);
+    expect(input.back).toBe(false);
+    expect(input.strafeLeft).toBe(false);
+    expect(input.strafeRight).toBe(false);
+    expect(input.up).toBe(false);
+    expect(input.down).toBe(false);
+    expect(input.rollLeft).toBe(false);
+    expect(input.rollRight).toBe(false);
+    expect(input.brake).toBe(false);
+    expect(input.firing).toBe(false);
+    expect(input.aimX).toBe(0);
+    expect(input.aimY).toBe(0);
+    expect(input.autoLevel).toBe(true);
+    expect(input.showSightline).toBe(true);
+    expect(input.touchMode).toBe(true);
+    expect(input.locked).toBe(true);
   });
 });
 

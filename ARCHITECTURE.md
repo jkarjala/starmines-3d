@@ -35,7 +35,11 @@ Neon wireframe aesthetic. Fixed-timestep simulation decoupled from rendering.
   parameters live in `soundMath.ts` (Node-testable); `sound.ts` turns
   them into oscillators/filters.
 - `src/main.ts` — fixed-step accumulator (`dt = 1/60`, frame delta clamped
-  to `0.05s`), pointer-lock pause, render sync, sound `step()` per sim
+  to `0.05s`), pointer-lock pause plus auto-pause on `visibilitychange`
+  hidden / window `blur` / `pagehide` (touch never unlocks, so this
+  clears transient inputs via `clearTransientInput` and drops tracked
+  touch pointers via `TouchInput.releaseAll()`; resume needs a click
+  or touch), render sync, sound `step()` per sim
   tick and `sync()` per frame. Also wires the top-right fullscreen button
   (document-element fullscreen, icon synced only from `fullscreenchange`,
   hidden while pointer-locked since the cursor is hidden and it is

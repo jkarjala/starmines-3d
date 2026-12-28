@@ -120,6 +120,25 @@ export function resetInputState(input: InputState): void {
   input.touchMode = false;
 }
 
+// Clear every transient control (thrust, brake, fire, aim cursor) so a
+// pause (tab switch, window blur) never resumes with a stuck key or
+// finger. Persistent preferences (autoLevel, showSightline, touchMode)
+// and the lock flag are left untouched.
+export function clearTransientInput(input: InputState): void {
+  input.forward = false;
+  input.back = false;
+  input.strafeLeft = false;
+  input.strafeRight = false;
+  input.up = false;
+  input.down = false;
+  input.rollLeft = false;
+  input.rollRight = false;
+  input.brake = false;
+  input.firing = false;
+  input.aimX = 0;
+  input.aimY = 0;
+}
+
 // Accumulate one mouse movement into the virtual cursor and clamp the
 // result to the unit circle (length <= 1). Mouse up (negative dy)
 // increases aimY.
