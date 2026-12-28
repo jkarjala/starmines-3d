@@ -35,7 +35,11 @@ Neon wireframe aesthetic. Fixed-timestep simulation decoupled from rendering.
   parameters live in `soundMath.ts` (Node-testable); `sound.ts` turns
   them into oscillators/filters.
 - `src/main.ts` — fixed-step accumulator (`dt = 1/60`, frame delta clamped
-  to `0.05s`), pointer-lock pause plus auto-pause on `visibilitychange`
+  to `0.05s`), debug mode from a `#debug` URL hash (`src/sim/debug.ts`:
+  `parseDebugHash` — start wave N, `god` (mine hits never damage the
+  ship), `dual` (permanent twin bolts); `resetSim` takes a start wave,
+  `stepSim` takes the debug flags, and `debugAdvanceWave` spawns the
+  next wave on KeyN), pointer-lock pause plus auto-pause on `visibilitychange`
   hidden / window `blur` / `pagehide` (touch never unlocks, so this
   clears transient inputs via `clearTransientInput` and drops tracked
   touch pointers via `TouchInput.releaseAll()`; resume needs a click
@@ -91,7 +95,8 @@ toward world-up only. Forward = local -Z.
 `src/sim/mines.ts`: pooled mines (16) with slow drift (1–3 u/s) and a
 sinusoidal bob. `spawnWave` rejection-samples positions inside the outer
 box shrunk by radius+1, outside the core grown by radius+2, and ≥15 u
-from the ship (200 attempts, then a deterministic corridor fallback).
+from the spawn point (`config.spawnPosition`, not the ship's current
+position) (200 attempts, then a deterministic corridor fallback).
 Spawned mines grow in place from `mineGrowStartRadius` (0.1) to full
 size (`mineRadius` 1.6) linearly over `mineGrowDuration` (1 s):
 `spawnAge` advances in `updateMines`, which freezes drift/bob/bounce
@@ -111,7 +116,12 @@ not game over, `stepSim` advances `wave` and spawns the next wave.
 `resetSim` respawns the ship and spawns wave 1; `createSimState`
 starts at wave 0 with an inactive pool (the first `stepSim` spawns
 wave 1). Mine placement uses a seeded mulberry32 RNG
-(`src/sim/rng.ts`, `SimState.rng`) for deterministic tests.
+(`src/sim/rng.ts`, `SimState.rng`) for deterministic tests. Before
+every wave spawn, `seedWaveRng` reseeds `state.rng` from
+`config.initialSeed` (42) plus a per-wave `Math.imul` mix of
+`state.wave` at each spawn call site (`resetSim`, `stepSim`
+wave-advance, `debugAdvanceWave`), so wave N's layout is identical
+whether reached by playing from the beginning or via `#debug=N`.
 
 ## Gold Carriers & pickup pods
 From wave 2, `spawnWave` marks 1–2 distinct activated mines as Gold

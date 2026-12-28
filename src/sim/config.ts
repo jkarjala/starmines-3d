@@ -15,6 +15,7 @@ export interface ArenaConfig {
 }
 
 export interface SimConfig {
+  initialSeed: number;
   dt: number;
   thrust: number;
   strafeThrust: number;
@@ -58,6 +59,7 @@ export interface SimConfig {
 }
 
 export const DEFAULT_CONFIG: SimConfig = {
+  initialSeed: 42,
   dt: 1 / 60,
   thrust: 30,
   strafeThrust: 22,

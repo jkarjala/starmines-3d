@@ -96,7 +96,7 @@ the exact impact point.
 ## Mines, waves, and scoring (Milestone 2)
 
 Each wave spawns `min(4 + wave, 12)` drifting, bobbing mines (radius 1.6) in the
-corridor, at least 15 u from the ship. Mines grow in place from radius 0.1 to
+corridor, at least 15 u from the spawn point. Mines grow in place from radius 0.1 to
 full size over one second before drifting. Destroying a mine with a laser scores
 +100. Hitting a mine costs 1 hull (start: 3) and respawns the ship at the spawn
 point with zero velocity; hull 0 is game over — press Enter to restart. Clearing
@@ -116,6 +116,22 @@ normal mine hit.
 Destroyed mines burst into particles; a ship hit triggers a large
 explosion at the impact point, the camera holds on it for 1.5 s, and
 only then does the ship respawn.
+
+## Debug mode
+
+Append `#debug` to the URL to enable debug mode. Options are
+comma-separated after `=`:
+
+- `#debug=N` — start from wave N (e.g. `#debug=3`). The wave layout
+  (mine positions, velocities, bob axes/phases, radii, and Gold Carrier
+  slots) is exactly the same as wave N reached by playing from the
+  beginning, since each wave is seeded from its wave number.
+- `#debug=god` — the ship never dies; mine hits destroy the mine only.
+- `#debug=dual` — twin bolts permanently, at the overcharge fire rate.
+- `#debug=2,god` — any combination, in any order.
+
+While debug mode is on, pressing **N** spawns the next wave immediately,
+any time (paused or not).
 
 ## Sound
 

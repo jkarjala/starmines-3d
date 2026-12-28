@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { WallFaceId } from './arena';
 import { DEFAULT_CONFIG } from './config';
-import { createSimState, resetSim, stepSim } from './game';
+import { createSimState, debugAdvanceWave, resetSim, stepSim } from './game';
 import { createInputState } from './input';
 
 const dt = DEFAULT_CONFIG.dt;
@@ -284,6 +284,65 @@ describe('stepSim', () => {
     expect(state.flags.wallBounceSpeed).toBeCloseTo(20);
   });
 
+  it('resetSim with startWave spawns that wave', () => {
+    const state = createSimState(DEFAULT_CONFIG);
+    resetSim(state, DEFAULT_CONFIG, 3);
+    expect(state.wave).toBe(3);
+    expect(state.mines.filter((m) => m.active).length).toBe(7); // min(4 + 3, 12)
+    expect(state.spawnHoldTimer).toBe(DEFAULT_CONFIG.fanfareDuration);
+  });
+
+  it('resetSim clamps startWave to at least 1', () => {
+    const state = createSimState(DEFAULT_CONFIG);
+    resetSim(state, DEFAULT_CONFIG, 0);
+    expect(state.wave).toBe(1);
+    expect(state.spawnHoldTimer).toBe(0);
+  });
+
+  it('debugAdvanceWave spawns the next wave immediately', () => {
+    const state = createSimState(DEFAULT_CONFIG);
+    resetSim(state, DEFAULT_CONFIG);
+    debugAdvanceWave(state, DEFAULT_CONFIG);
+    expect(state.wave).toBe(2);
+    expect(state.mines.filter((m) => m.active).length).toBe(6);
+    expect(state.spawnHoldTimer).toBe(DEFAULT_CONFIG.fanfareDuration);
+    expect(state.flags.waveCleared).toBe(true);
+  });
+
+  it('debugAdvanceWave is a no-op on game over', () => {
+    const state = createSimState(DEFAULT_CONFIG);
+    resetSim(state, DEFAULT_CONFIG);
+    state.gameOver = true;
+    debugAdvanceWave(state, DEFAULT_CONFIG);
+    expect(state.wave).toBe(1);
+  });
+
+  it('god mode destroys the mine without damaging the ship', () => {
+    const state = createSimState(DEFAULT_CONFIG);
+    resetSim(state, DEFAULT_CONFIG);
+    const mine = state.mines[0];
+    if (!mine) return;
+    mine.position = { x: 0, y: 0, z: 28 };
+    mine.velocity = { x: 0, y: 0, z: 0 };
+    state.ship.velocity = { x: 5, y: 0, z: 0 };
+    stepSim(state, createInputState(), dt, DEFAULT_CONFIG, { enabled: true, startWave: 1, god: true, dual: false });
+    expect(mine.active).toBe(false);
+    expect(state.hull).toBe(3);
+    expect(state.dying).toBe(false);
+    expect(state.ship.velocity).toEqual({ x: 5, y: 0, z: 0 });
+    expect(state.flags.shipHitMine).toBe(true);
+  });
+
+  it('dual mode fires twin bolts with no overcharge timer', () => {
+    const state = createSimState(DEFAULT_CONFIG);
+    resetSim(state, DEFAULT_CONFIG);
+    const input = createInputState();
+    input.firing = true;
+    stepSim(state, input, dt, DEFAULT_CONFIG, { enabled: true, startWave: 1, god: false, dual: true });
+    expect(state.overchargeTimer).toBe(0);
+    expect(state.lasers.filter((l) => l.active).length).toBe(2);
+  });
+
   it('stepSim is a no-op (except flag clear) when gameOver', () => {
     const state = createSimState(DEFAULT_CONFIG);
     resetSim(state, DEFAULT_CONFIG);
@@ -295,5 +354,63 @@ describe('stepSim', () => {
     expect(state.ship.position).toEqual(posBefore);
     expect(state.time).toBe(timeBefore);
     expect(state.flags.minesDestroyed).toBe(0);
+  });
+});
+
+describe('wave layout determinism', () => {
+  function mineLayout(state: ReturnType<typeof createSimState>) {
+    return state.mines
+      .filter((m) => m.active)
+      .map((m) => ({
+        position: { ...m.position },
+        velocity: { ...m.velocity },
+        bobAxis: { ...m.bobAxis },
+        bobPhase: m.bobPhase,
+        radius: m.radius,
+        isGoldCarrier: m.isGoldCarrier,
+        spawnAge: m.spawnAge,
+      }));
+  }
+
+  function advanceWave(state: ReturnType<typeof createSimState>): void {
+    for (const mine of state.mines) mine.active = false;
+    stepSim(state, createInputState(), dt, DEFAULT_CONFIG);
+  }
+
+  it('resetSim to wave 3 matches a natural run from wave 1', () => {
+    const debugState = createSimState(DEFAULT_CONFIG);
+    resetSim(debugState, DEFAULT_CONFIG, 3);
+
+    const naturalState = createSimState(DEFAULT_CONFIG);
+    resetSim(naturalState, DEFAULT_CONFIG, 1);
+    advanceWave(naturalState);
+    expect(naturalState.wave).toBe(2);
+    advanceWave(naturalState);
+    expect(naturalState.wave).toBe(3);
+
+    expect(mineLayout(naturalState)).toEqual(mineLayout(debugState));
+  });
+
+  it('wave 3 layout is independent of ship position at advance', () => {
+    const debugState = createSimState(DEFAULT_CONFIG);
+    resetSim(debugState, DEFAULT_CONFIG, 3);
+
+    const naturalState = createSimState(DEFAULT_CONFIG);
+    resetSim(naturalState, DEFAULT_CONFIG, 1);
+    advanceWave(naturalState);
+    expect(naturalState.wave).toBe(2);
+    naturalState.ship.position = { x: 20, y: 0, z: 0 };
+    advanceWave(naturalState);
+    expect(naturalState.wave).toBe(3);
+
+    expect(mineLayout(naturalState)).toEqual(mineLayout(debugState));
+  });
+
+  it('successive resetSim calls to the same wave produce identical layouts', () => {
+    const state = createSimState(DEFAULT_CONFIG);
+    resetSim(state, DEFAULT_CONFIG, 3);
+    const first = mineLayout(state);
+    resetSim(state, DEFAULT_CONFIG, 3);
+    expect(mineLayout(state)).toEqual(first);
   });
 });

@@ -17,14 +17,17 @@ import { createParticleRenderer } from './render/particles';
 import { raycastAim } from './render/aim';
 import type { AimResult } from './render/aim';
 import { DEFAULT_CONFIG } from './sim/config';
-import { createSimState, resetSim, stepSim } from './sim/game';
+import { parseDebugHash } from './sim/debug';
+import { createSimState, debugAdvanceWave, resetSim, stepSim } from './sim/game';
 import { AIM_CONE_MAX_ANGLE, MAX_LASER_RANGE } from './sim/input';
 import { clearTransientInput, createInputState } from './sim/input';
 import type { Vec3 } from './sim/vec3';
 
 const config = DEFAULT_CONFIG;
+const debug = parseDebugHash(window.location.hash);
+if (debug.enabled) console.info('[debug]', debug);
 const state = createSimState(config);
-resetSim(state, config); // spawn wave 1 before the first frame
+resetSim(state, config, debug.startWave); // spawn the start wave before the first frame
 const input = createInputState();
 
 const container = document.getElementById('app');
@@ -61,7 +64,7 @@ touchInput.attach(renderer.domElement, input, {
 // untracked, so this listener owns the reset).
 window.addEventListener('pointerdown', (event) => {
   if (event.pointerType !== 'touch' || !state.gameOver) return;
-  resetSim(state, config);
+  resetSim(state, config, debug.startWave);
   input.aimX = 0;
   input.aimY = 0;
   input.firing = false;
@@ -72,7 +75,7 @@ renderer.domElement.addEventListener('click', () => {
   // AudioContext creation/resume needs a user gesture.
   sound.ensure();
   if (state.gameOver) {
-    resetSim(state, config);
+    resetSim(state, config, debug.startWave);
     input.aimX = 0;
     input.aimY = 0;
     input.firing = false;
@@ -86,10 +89,18 @@ window.addEventListener('keydown', (event) => {
   if (event.code === 'KeyM' && !event.repeat) sound.toggleMute();
 });
 
+// Debug only: N spawns the next wave immediately, any time (paused or
+// not). Ignored outside debug mode.
+window.addEventListener('keydown', (event) => {
+  if (debug.enabled && event.code === 'KeyN' && !event.repeat) {
+    debugAdvanceWave(state, config);
+  }
+});
+
 // Enter restarts after game over (R is strafe-up, never restart).
 window.addEventListener('keydown', (event) => {
   if (event.code === 'Enter' && state.gameOver) {
-    resetSim(state, config);
+    resetSim(state, config, debug.startWave);
     input.aimX = 0;
     input.aimY = 0;
     input.firing = false;
@@ -330,7 +341,7 @@ function frame(now: number): void {
       aimShipPos.set(state.ship.position.x, state.ship.position.y, state.ship.position.z);
       aimShipQuat.set(state.ship.orientation.x, state.ship.orientation.y, state.ship.orientation.z, state.ship.orientation.w);
       updateAim(aimShipPos, aimShipQuat);
-      stepSim(state, input, config.dt, config);
+      stepSim(state, input, config.dt, config, debug);
       // Respawn: dying -> false means the ship just respawned; drop
       // any pre-death turn/fire inputs.
       if (wasDying && !state.dying) {

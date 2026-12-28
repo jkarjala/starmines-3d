@@ -2,6 +2,7 @@ import { collideArenaSphere } from './arena';
 import type { SimConfig } from './config';
 import type { SimState } from './game';
 import { spawnPickup } from './pickups';
+import { createRng } from './rng';
 import type { Rng } from './rng';
 import { vec3Length, vec3Normalize } from './vec3';
 import type { Vec3 } from './vec3';
@@ -97,10 +98,20 @@ const FALLBACK_POINTS: readonly (readonly [number, number, number])[] = [
   [0, 0, 20],
 ];
 
+// Reseed state.rng from a per-wave seed derived from config.initialSeed
+// and state.wave, so wave N's layout is a pure function of N regardless
+// of prior RNG consumption (kills, pickup rolls, resets). Callers must
+// set state.wave before calling. createRng applies >>> 0, so the
+// Math.imul overflow wraps safely. Not called inside spawnWave: tests
+// inject state.rng and call spawnWave directly.
+export function seedWaveRng(state: SimState, config: SimConfig): void {
+  state.rng = createRng(config.initialSeed + Math.imul(state.wave, 0x9e3779b9));
+}
+
 // Wave N: count = min(4 + N, 12). Deactivates every mine first, then
 // activates the first `count` pool slots. Positions are rejection-
 // sampled: inside the outer box shrunk by radius+1, outside the core
-// grown by radius+2, and >=15 u from the ship. Drift speed 1-3 u/s,
+// grown by radius+2, and >=15 u from the spawn point. Drift speed 1-3 u/s,
 // random unit bobAxis, random bobPhase. Uses state.rng. Spawned mines
 // start at spawnAge 0 and grow from mineGrowStartRadius to full size
 // over mineGrowDuration, staying at their spawn position until grown.
@@ -133,9 +144,9 @@ export function spawnWave(state: SimState, config: SimConfig): void {
       const z = (state.rng.next() * 2 - 1) * outerZ;
       // Outside the core grown by radius+2: at least one axis outside.
       if (Math.abs(x) <= coreX && Math.abs(y) <= coreY && Math.abs(z) <= coreZ) continue;
-      const dx = x - state.ship.position.x;
-      const dy = y - state.ship.position.y;
-      const dz = z - state.ship.position.z;
+      const dx = x - config.spawnPosition.x;
+      const dy = y - config.spawnPosition.y;
+      const dz = z - config.spawnPosition.z;
       if (dx * dx + dy * dy + dz * dz < minDistSq) continue;
       mine.position.x = x;
       mine.position.y = y;
@@ -301,7 +312,9 @@ export function checkLaserMineCollisions(state: SimState, config: SimConfig): vo
 // death sequence: the ship stays at the impact point (velocity
 // zeroed) until deathTimer expires in stepSim, then respawns.
 // hull <= 0 -> gameOver once the death sequence completes.
-export function checkShipMineCollisions(state: SimState, config: SimConfig): void {
+// God mode (debug): the mine is destroyed and the explosion recorded,
+// but hull, velocity, and the death sequence are untouched.
+export function checkShipMineCollisions(state: SimState, config: SimConfig, god = false): void {
   const shipRadius = config.arena.shipRadius;
   for (let mi = 0; mi < state.mines.length; mi++) {
     const mine = state.mines[mi];
@@ -315,12 +328,14 @@ export function checkShipMineCollisions(state: SimState, config: SimConfig): voi
       mine.active = false;
       // Before the velocity is zeroed below, so the burst inherits it.
       recordExplosion(state, 'ship', state.ship.position.x, state.ship.position.y, state.ship.position.z, state.ship.velocity);
-      state.hull -= 1;
-      state.ship.velocity.x = 0;
-      state.ship.velocity.y = 0;
-      state.ship.velocity.z = 0;
-      state.dying = true;
-      state.deathTimer = config.deathDelay;
+      if (!god) {
+        state.hull -= 1;
+        state.ship.velocity.x = 0;
+        state.ship.velocity.y = 0;
+        state.ship.velocity.z = 0;
+        state.dying = true;
+        state.deathTimer = config.deathDelay;
+      }
       state.flags.shipHitMine = true;
       break; // only first hit per step
     }

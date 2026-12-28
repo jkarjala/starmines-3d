@@ -25,11 +25,14 @@ export function createLasers(poolSize: number): Laser[] {
   return lasers;
 }
 
+// dual (debug "#debug=dual"): twin bolts at the overcharge rate
+// permanently, independent of overchargeTimer.
 export function updateLasers(
   state: SimState,
   input: InputState,
   dt: number,
   config: SimConfig,
+  dual = false,
 ): void {
   // Decrement cooldown first so a fresh spawn sets it to fireInterval.
   if (state.ship.fireCooldown > 0) {
@@ -63,7 +66,7 @@ export function updateLasers(
   // instead of ship forward, so bolts converge on the HUD reticle.
   // Falls back to ship forward if aimDir is degenerate.
   if (input.firing && state.ship.fireCooldown <= 0) {
-    const overcharge = state.overchargeTimer > 0;
+    const overcharge = state.overchargeTimer > 0 || dual;
     const interval = overcharge ? config.fireInterval / 2 : config.fireInterval;
     if (overcharge) {
       // Twin bolts spawn offset along ship-right, but each is aimed

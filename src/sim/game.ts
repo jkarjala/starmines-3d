@@ -5,10 +5,11 @@ import { createInputState } from './input';
 import type { InputState } from './input';
 import { createLasers, updateLasers } from './lasers';
 import type { Laser } from './lasers';
-import { checkLaserMineCollisions, checkShipMineCollisions, createMines, spawnWave, updateMines } from './mines';
+import { checkLaserMineCollisions, checkShipMineCollisions, createMines, seedWaveRng, spawnWave, updateMines } from './mines';
 import type { Mine } from './mines';
 import { checkLaserPodCollisions, createPickups, updatePickups } from './pickups';
 import type { Pickup, PickupReward } from './pickups';
+import type { DebugOptions } from './debug';
 import { createRng } from './rng';
 import type { Rng } from './rng';
 import { createShipScratch, integrateShip, respawnShip } from './ship';
@@ -121,13 +122,15 @@ export function createSimState(config: SimConfig): SimState {
       tmpQuat: { x: 0, y: 0, z: 0, w: 1 },
       bounce: { speed: 0 },
     },
-    rng: createRng(12345),
+    rng: createRng(config.initialSeed),
     nextExplosionId: 0,
   };
   return state;
 }
 
-export function resetSim(state: SimState, config: SimConfig): void {
+// startWave is the debug "#debug=N" entry point (default 1); waves
+// >= 2 get the same fanfare growth hold as a normal wave advance.
+export function resetSim(state: SimState, config: SimConfig, startWave = 1): void {
   respawnShip(state.ship, config);
   for (let i = 0; i < state.lasers.length; i++) {
     const laser = state.lasers[i];
@@ -162,8 +165,8 @@ export function resetSim(state: SimState, config: SimConfig): void {
     if (explosion) explosion.active = false;
   }
   state.score = 0;
-  state.wave = 1;
-  state.spawnHoldTimer = 0;
+  state.wave = Math.max(1, Math.floor(startWave));
+  state.spawnHoldTimer = state.wave >= 2 ? config.fanfareDuration : 0;
   state.hull = config.startHull;
   state.gameOver = false;
   state.dying = false;
@@ -191,9 +194,9 @@ export function resetSim(state: SimState, config: SimConfig): void {
       face.laserFlashPoint.z = 0;
     }
   }
-  // Spawn wave 1 from the ship's fresh spawn position. The rng is
-  // intentionally not reseeded: successive resets produce different
-  // layouts, while tests can replace state.rng for determinism.
+  // Reseed from the start wave (set above) so the layout is identical
+  // to wave N reached by playing from the beginning.
+  seedWaveRng(state, config);
   spawnWave(state, config);
 }
 
@@ -220,7 +223,9 @@ function ageFlashes(state: SimState, dt: number, config: SimConfig): void {
   }
 }
 
-export function stepSim(state: SimState, input: InputState, dt: number, config: SimConfig): void {
+// Debug flags (see sim/debug.ts): god = mine hits never damage the
+// ship; dual = twin bolts permanently. Omitted = normal play.
+export function stepSim(state: SimState, input: InputState, dt: number, config: SimConfig, debug?: DebugOptions): void {
   state.flags.shipHitMine = false;
   state.flags.minesDestroyed = 0;
   state.flags.waveCleared = false;
@@ -256,11 +261,11 @@ export function stepSim(state: SimState, input: InputState, dt: number, config: 
   if (state.overchargeTimer > 0) {
     state.overchargeTimer = Math.max(0, state.overchargeTimer - dt);
   }
-  updateLasers(state, input, dt, config);
+  updateLasers(state, input, dt, config, debug?.dual ?? false);
   updateMines(state, dt, config);
   checkLaserMineCollisions(state, config);
   checkLaserPodCollisions(state, config);
-  checkShipMineCollisions(state, config);
+  checkShipMineCollisions(state, config, debug?.god ?? false);
   updatePickups(state, dt, config);
   // Wave clear: every mine inactive (and not game over) advances to
   // the next wave. This also spawns wave 1 on the first step from a
@@ -276,6 +281,7 @@ export function stepSim(state: SimState, input: InputState, dt: number, config: 
   }
   if (!state.gameOver && state.mines.length > 0 && !anyMineActive) {
     state.wave += 1;
+    seedWaveRng(state, config);
     spawnWave(state, config);
     state.flags.waveCleared = true;
     // Hold growth for the fanfare only on a real clear (new wave >= 2);
@@ -289,6 +295,18 @@ export function stepSim(state: SimState, input: InputState, dt: number, config: 
   state.time += dt;
   // The virtual cursor (aimX/aimY) persists across steps: it is a
   // position, not a per-frame delta, so it is not cleared here.
+}
+
+// Debug-only (main.ts KeyN): spawn the next wave immediately, replacing
+// the current mines, with the usual fanfare growth hold. No-op on game
+// over, where a reset is required instead.
+export function debugAdvanceWave(state: SimState, config: SimConfig): void {
+  if (state.gameOver) return;
+  state.wave += 1;
+  seedWaveRng(state, config);
+  spawnWave(state, config);
+  state.spawnHoldTimer = config.fanfareDuration;
+  state.flags.waveCleared = true;
 }
 
 // Re-exported for convenience in tests / main wiring.
