@@ -119,12 +119,14 @@ center with the mine's drift velocity; the reward (20% repair, else
 so pod color is truthful before collection. Pods drift, age out at
 10 s (last 2.5 s blink), and within 13 u of the ship magnet-pull
 toward it (accel 30, damping `exp(-3.5·dt)` while pulling) until
-contact. Collection grants the full effect; laser collection
+contact; once tethered, the pull persists even if the ship leaves
+capture range, until expiry, collection, or dying. Collection grants the full effect; laser collection
 (`checkLaserPodCollisions`, point-vs-sphere at `pickupRadius`) halves
 only the score-bearing rewards (500→250 repair at full hull,
 250→125 overcharge). Overcharge fires twin bolts at half
-`fireInterval` (0.25 s base), offset ±0.9 along ship-right and
-diverging ±0.07 rad about ship-up (`src/sim/lasers.ts`). Pods persist
+`fireInterval` (0.25 s base), offset ±0.9 along ship-right, each
+aimed from its own spawn position at `input.aimTargetPoint` so both
+converge on the reticle target (`src/sim/lasers.ts`). Pods persist
 across wave clears and keep aging/drifting during the death hold
 (no magnet/collection while dying). Rendered by
 `src/render/pickups.ts` (wireframe octahedron + inner solid, tether
@@ -136,7 +138,11 @@ Audio: rising pickup chime and a distance-scaled tractor hum
 ## Rendering
 12 emissive face planes; outer faces have `LineSegments` grids (spacing 4 u,
 each line split into segments between adjacent grid points), core faces
-have no grid. All outer grids and borders are cyan (`0x00ffff`). Outer wall planes stay
+have no grid. Outer grids are cyan (`0x00ffff`); outer borders are
+0.4 u quad frames in core orange (`0xff4400`, same as the center cube)
+offset −0.05 toward the corridor — `LineBasicMaterial` linewidth is
+ignored by WebGL, so lines would stay hairline and break at corners.
+Outer wall planes stay
 black. Outer grid brightness is per-vertex (`vertexColors`, material color
 white, opacity 1, `depthWrite: false` so coincident edge lines at face
 corners do not shimmer). Each segment gets `outerGridBaseIntensity + proximity ·

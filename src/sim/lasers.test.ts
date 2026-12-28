@@ -85,11 +85,12 @@ describe('updateLasers', () => {
     expect(state.lasers.filter((l) => l.active).length).toBe(2);
   });
 
-  it('overcharge fires twin diverging bolts at half interval', () => {
+  it('overcharge fires twin bolts converging on the aim point at half interval', () => {
     const state = createSimState(DEFAULT_CONFIG);
     state.overchargeTimer = DEFAULT_CONFIG.overchargeDuration;
     const input = createInputState();
     input.firing = true;
+    input.aimTargetPoint = { x: 0, y: 0, z: -10 };
     updateLasers(state, input, dt, DEFAULT_CONFIG);
     const active = state.lasers.filter((l) => l.active);
     expect(active).toHaveLength(2);
@@ -98,12 +99,40 @@ describe('updateLasers', () => {
     const xs = active.map((l) => l.position.x).sort((a, b) => a - b);
     expect(xs[0]).toBeCloseTo(-DEFAULT_CONFIG.overchargeBoltOffset);
     expect(xs[1]).toBeCloseTo(DEFAULT_CONFIG.overchargeBoltOffset);
-    // Diverging: rotation about +Y by -side*angle sends the left bolt
-    // (-X offset) toward -X and the right bolt toward +X; both travel -Z.
+    // Converging: each bolt's velocity points from its own spawn
+    // position at the aim point, so the left bolt veers right and the
+    // right bolt veers left; both travel -Z.
     expect(active[0]?.velocity.z).toBeLessThan(0);
     expect(active[1]?.velocity.z).toBeLessThan(0);
-    expect(active[0]?.velocity.x).toBeLessThan(0);
-    expect(active[1]?.velocity.x).toBeGreaterThan(0);
+    expect(active[0]?.velocity.x).toBeGreaterThan(0);
+    expect(active[1]?.velocity.x).toBeLessThan(0);
+    for (const bolt of active) {
+      const dx = input.aimTargetPoint.x - bolt.position.x;
+      const dy = input.aimTargetPoint.y - bolt.position.y;
+      const dz = input.aimTargetPoint.z - bolt.position.z;
+      // (target - position) x velocity == 0 when aimed at the target.
+      expect(dy * bolt.velocity.z - dz * bolt.velocity.y).toBeCloseTo(0, 6);
+      expect(dz * bolt.velocity.x - dx * bolt.velocity.z).toBeCloseTo(0, 6);
+      expect(dx * bolt.velocity.y - dy * bolt.velocity.x).toBeCloseTo(0, 6);
+    }
+  });
+
+  it('overcharge bolt falls back to aimDir when the aim point is its spawn', () => {
+    const state = createSimState(DEFAULT_CONFIG);
+    state.overchargeTimer = DEFAULT_CONFIG.overchargeDuration;
+    const input = createInputState();
+    input.firing = true;
+    input.aimDir = { x: 0, y: 0, z: -1 };
+    // Ship at origin: nose is (0, 0, -2), left bolt spawns at
+    // (-0.9, 0, -2) — put the aim point exactly there.
+    state.ship.position = { x: 0, y: 0, z: 0 };
+    input.aimTargetPoint = { x: -DEFAULT_CONFIG.overchargeBoltOffset, y: 0, z: -2 };
+    updateLasers(state, input, dt, DEFAULT_CONFIG);
+    const active = state.lasers.filter((l) => l.active);
+    expect(active).toHaveLength(2);
+    expect(active[0]?.velocity).toEqual({ x: 0, y: 0, z: -DEFAULT_CONFIG.laserSpeed });
+    // The right bolt still aims at the point, straight across.
+    expect(active[1]?.velocity).toEqual({ x: -DEFAULT_CONFIG.laserSpeed, y: 0, z: 0 });
   });
 
   it('no fire when not firing', () => {

@@ -40,7 +40,6 @@ export interface SimConfig {
   pickupOverchargeScore: number;
   overchargeDuration: number;
   overchargeBoltOffset: number;
-  overchargeBoltAngle: number;
   laserSpeed: number;
   laserLife: number;
   laserPoolSize: number;
@@ -74,7 +73,7 @@ export const DEFAULT_CONFIG: SimConfig = {
   goldCarrierMinWave: 2,
   pickupPoolSize: 8,
   pickupRadius: 1.0,
-  pickupLifetime: 10,
+  pickupLifetime: 15,
   pickupBlinkDuration: 2.5,
   pickupMagnetRange: 13,
   pickupMagnetAccel: 30,
@@ -82,9 +81,8 @@ export const DEFAULT_CONFIG: SimConfig = {
   pickupRepairChance: 0.2,
   pickupRepairScore: 500,
   pickupOverchargeScore: 250,
-  overchargeDuration: 8,
+  overchargeDuration: 15,
   overchargeBoltOffset: 0.9,
-  overchargeBoltAngle: 0.07,
   laserSpeed: 90,
   laserLife: 1.2,
   laserPoolSize: 32,

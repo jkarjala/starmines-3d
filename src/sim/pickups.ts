@@ -91,7 +91,9 @@ export function updatePickups(state: SimState, dt: number, config: SimConfig): v
       const dy = state.ship.position.y - pod.position.y;
       const dz = state.ship.position.z - pod.position.z;
       const distSq = dx * dx + dy * dy + dz * dz;
-      if (distSq <= rangeSq) {
+      // Once tethered (pulling), reel in even if the ship leaves
+      // capture range; only expiry, collection, or dying releases it.
+      if (distSq <= rangeSq || pod.pulling) {
         pod.pulling = true;
         const dist = Math.sqrt(distSq);
         if (dist > 1e-9) {
@@ -104,8 +106,6 @@ export function updatePickups(state: SimState, dt: number, config: SimConfig): v
         pod.velocity.x *= damp;
         pod.velocity.y *= damp;
         pod.velocity.z *= damp;
-      } else {
-        pod.pulling = false;
       }
     } else {
       pod.pulling = false;

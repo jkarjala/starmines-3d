@@ -99,6 +99,31 @@ function buildBorder(size: number, color: number): THREE.LineSegments {
   return new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({ color }));
 }
 
+// Outer-wall frame as thin quads instead of LineSegments: WebGL ignores
+// LineBasicMaterial linewidth (always 1px), so a line border looks
+// hairline and breaks up at corners. Quads give a real, continuous
+// width and join cleanly at the corners.
+function buildBorderFrame(size: number, color: number, width = 0.4): THREE.Mesh {
+  const h = size / 2;
+  const w = width / 2;
+  const quads: [number, number, number, number][] = [
+    [-h, -h, h, -h + w], // bottom
+    [-h, h - w, h, h], // top
+    [-h, -h + w, -h + w, h - w], // left
+    [h - w, -h + w, h, h - w], // right
+  ];
+  const positions: number[] = [];
+  for (const [x0, y0, x1, y1] of quads) {
+    positions.push(
+      x0, y0, 0, x1, y0, 0, x1, y1, 0,
+      x0, y0, 0, x1, y1, 0, x0, y1, 0,
+    );
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  return new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide }));
+}
+
 export interface ArenaRenderer {
   sync: (state: SimState) => void;
 }
@@ -161,9 +186,13 @@ export function createArenaRenderer(scene: THREE.Scene, config: SimConfig): Aren
       };
     }
 
-    const border = buildBorder(def.size, def.color);
+    // Outer frames use the core orange (not cyan) and sit 0.05 toward
+    // the corridor so they clear the grid plane instead of z-fighting.
+    const border: THREE.LineSegments | THREE.Mesh = isCore
+      ? buildBorder(def.size, def.color)
+      : buildBorderFrame(def.size, CORE_ORANGE);
     border.position.copy(mesh.position);
-    if (isCore) border.position.addScaledVector(outward, 0.05);
+    border.position.addScaledVector(outward, isCore ? 0.05 : -0.05);
     border.rotation.copy(mesh.rotation);
     scene.add(border);
   }

@@ -2,9 +2,8 @@ import type { SimConfig } from './config';
 import type { InputState } from './input';
 import type { SimState } from './game';
 import { laserHitsArena, recordLaserImpact } from './arena';
-import { quatRotateVec, quatSetAxisAngle } from './quat';
-import { shipForward, shipRight, shipUp } from './ship';
-import { vec3Add, vec3Copy, vec3Normalize, vec3Scale } from './vec3';
+import { shipForward, shipRight } from './ship';
+import { vec3Add, vec3Copy, vec3Normalize, vec3Scale, vec3Sub } from './vec3';
 
 export interface Laser {
   active: boolean;
@@ -67,9 +66,15 @@ export function updateLasers(
     const overcharge = state.overchargeTimer > 0;
     const interval = overcharge ? config.fireInterval / 2 : config.fireInterval;
     if (overcharge) {
+      // Twin bolts spawn offset along ship-right, but each is aimed
+      // from its own spawn position at input.aimTargetPoint, so both
+      // converge on the reticle target instead of diverging past it.
       shipRight(state.scratch.ship.right, state.ship);
-      shipUp(state.scratch.ship.up, state.ship);
       shipForward(state.scratch.ship.accel, state.ship);
+      // Nose (ship.position + forward * 2) into tmpVec.
+      vec3Scale(state.scratch.tmpVec, state.scratch.ship.accel, 2.0);
+      vec3Add(state.scratch.tmpVec, state.ship.position, state.scratch.tmpVec);
+      // Fallback direction when the aim point is degenerate.
       if (!vec3Normalize(state.scratch.tmpVec2, input.aimDir)) {
         vec3Copy(state.scratch.tmpVec2, state.scratch.ship.accel);
       }
@@ -84,13 +89,13 @@ export function updateLasers(
           }
         }
         if (!laser) break;
-        vec3Scale(state.scratch.ship.tmpVec, state.scratch.ship.accel, 2.0);
-        vec3Add(laser.position, state.ship.position, state.scratch.ship.tmpVec);
-        laser.position.x += state.scratch.ship.right.x * side * config.overchargeBoltOffset;
-        laser.position.y += state.scratch.ship.right.y * side * config.overchargeBoltOffset;
-        laser.position.z += state.scratch.ship.right.z * side * config.overchargeBoltOffset;
-        quatSetAxisAngle(state.scratch.tmpQuat, state.scratch.ship.up, -side * config.overchargeBoltAngle);
-        quatRotateVec(state.scratch.ship.tmpVec, state.scratch.tmpQuat, state.scratch.tmpVec2);
+        laser.position.x = state.scratch.tmpVec.x + state.scratch.ship.right.x * side * config.overchargeBoltOffset;
+        laser.position.y = state.scratch.tmpVec.y + state.scratch.ship.right.y * side * config.overchargeBoltOffset;
+        laser.position.z = state.scratch.tmpVec.z + state.scratch.ship.right.z * side * config.overchargeBoltOffset;
+        vec3Sub(state.scratch.ship.tmpVec, input.aimTargetPoint, laser.position);
+        if (!vec3Normalize(state.scratch.ship.tmpVec, state.scratch.ship.tmpVec)) {
+          vec3Copy(state.scratch.ship.tmpVec, state.scratch.tmpVec2);
+        }
         vec3Scale(laser.velocity, state.scratch.ship.tmpVec, config.laserSpeed);
         laser.life = config.laserLife;
         laser.active = true;

@@ -118,6 +118,22 @@ describe('updatePickups', () => {
     expect(state.flags.pickupCollected).toBe('overcharge');
   });
 
+  it('keeps reeling in once tethered, even out of capture range', () => {
+    const state = createSimState(DEFAULT_CONFIG);
+    state.ship.position = { x: 0, y: 0, z: 28 };
+    spawnPickup(state, { x: 0, y: 0, z: 20 }, { x: 0, y: 0, z: 0 }, 'overcharge');
+    const pod = state.pickups[0];
+    if (!pod) return;
+    updatePickups(state, dt, DEFAULT_CONFIG);
+    expect(pod.pulling).toBe(true);
+    const tetheredSpeed = pod.velocity.z;
+    // Ship leaves capture range (13 u): pod is now 19 u away.
+    state.ship.position = { x: 0, y: 0, z: 39 };
+    updatePickups(state, dt, DEFAULT_CONFIG);
+    expect(pod.pulling).toBe(true);
+    expect(pod.velocity.z).toBeGreaterThan(tetheredSpeed);
+  });
+
   it('magnet damping bounds pull speed near the terminal velocity', () => {
     const state = createSimState(DEFAULT_CONFIG);
     state.ship.position = { x: 0, y: 0, z: 28 };
