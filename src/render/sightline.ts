@@ -56,7 +56,7 @@ export function createSightline(scene: THREE.Scene, config: SimConfig): Sightlin
   const origin: Vec3 = { x: 0, y: 0, z: 0 };
   const dir: Vec3 = { x: 0, y: 0, z: 0 };
   const hit: Vec3 = { x: 0, y: 0, z: 0 };
-  const result: AimResult = { mineIndex: -1 };
+  const result: AimResult = { mineIndex: -1, enemyIndex: -1 };
 
   return {
     sync(position: THREE.Vector3, orientation: THREE.Quaternion, state: SimState, input: InputState): void {
@@ -71,17 +71,19 @@ export function createSightline(scene: THREE.Scene, config: SimConfig): Sightlin
       origin.z = position.z + forward.z * 2.0;
 
       let hitMineIndex = input.aimHitMineIndex;
+      let hitEnemyIndex = input.aimHitEnemyIndex;
       if (input.aimTargetPoint.x === 0 && input.aimTargetPoint.y === 0 && input.aimTargetPoint.z === 0) {
         // No convergence point yet: raycast along forward from the nose.
         dir.x = forward.x;
         dir.y = forward.y;
         dir.z = forward.z;
-        if (!raycastAim(origin, dir, state.mines, config, hit, result)) {
+        if (!raycastAim(origin, dir, state.mines, state.enemies, config, hit, result)) {
           line.visible = false;
           highlight.visible = false;
           return;
         }
         hitMineIndex = result.mineIndex;
+        hitEnemyIndex = result.enemyIndex;
       } else {
         hit.x = input.aimTargetPoint.x;
         hit.y = input.aimTargetPoint.y;
@@ -101,6 +103,7 @@ export function createSightline(scene: THREE.Scene, config: SimConfig): Sightlin
       const mine = hitMineIndex >= 0 ? state.mines[hitMineIndex] : undefined;
       if (mine && mine.active) {
         lineMaterial.color.setHex(0xff2244);
+        highlightMaterial.color.setHex(0xff2244);
         lineMaterial.opacity = 0.85;
         const bob = Math.sin(mine.bobPhase) * MINE_BOB_AMPLITUDE;
         highlight.position.set(
@@ -111,6 +114,21 @@ export function createSightline(scene: THREE.Scene, config: SimConfig): Sightlin
         const r = mineCurrentRadius(mine, config) * MINE_HIT_RADIUS_SCALE;
         highlight.scale.set(r, r, r);
         highlight.visible = true;
+      } else if (hitEnemyIndex >= 0 && state.enemies[hitEnemyIndex]?.active) {
+        const enemy = state.enemies[hitEnemyIndex];
+        if (!enemy) {
+          lineMaterial.color.setHex(0x00ffff);
+          lineMaterial.opacity = 0.3;
+          highlight.visible = false;
+        } else {
+          const hunterColor = enemy.kind === 'skirmisher' ? 0xff00aa : 0xff6600;
+          lineMaterial.color.setHex(hunterColor);
+          lineMaterial.opacity = 0.85;
+          highlightMaterial.color.setHex(hunterColor);
+          highlight.position.set(enemy.position.x, enemy.position.y, enemy.position.z);
+          highlight.scale.set(enemy.radius, enemy.radius, enemy.radius);
+          highlight.visible = true;
+        }
       } else {
         lineMaterial.color.setHex(0x00ffff);
         lineMaterial.opacity = 0.3;

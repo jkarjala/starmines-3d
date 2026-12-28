@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { createEnemies } from '../sim/enemies';
+import type { Enemy } from '../sim/enemies';
 import { createMines } from '../sim/mines';
 import type { Mine } from '../sim/mines';
 import { createPickups } from '../sim/pickups';
@@ -13,10 +15,14 @@ import {
   computeListenerPose,
   explosionParams,
   fanfareNotes,
+  enemyBoltParams,
   growingParams,
+  hunterAlarmParams,
   laserParams,
   mineGrowthProgress,
   mostGrownMineCenter,
+  nearestEnemyCenter,
+  nearestEnemyDistance,
   nearestMineCenter,
   nearestMineDistance,
   nearestPullingPodDistance,
@@ -213,6 +219,62 @@ describe('sirenParams', () => {
     expect(near.vibratoDepth).toBeGreaterThan(far.vibratoDepth);
     expect(near.vibratoRate).toBeGreaterThan(far.vibratoRate);
     expect(near.vibratoDepth).toBeGreaterThan(0);
+  });
+});
+
+describe('hunter audio', () => {
+  it('hunter explosion sits between mine and ship hits', () => {
+    const hunter = explosionParams('hunter');
+    expect(hunter.duration).toBe(1.3);
+    expect(hunter.duration).toBeGreaterThan(explosionParams('mine').duration);
+    expect(hunter.duration).toBeLessThan(explosionParams('ship').duration);
+    expect(hunter.noiseStartFreq).toBeGreaterThan(hunter.noiseEndFreq);
+    expect(hunter.gain).toBeGreaterThan(explosionParams('mine').gain);
+  });
+
+  it('enemy bolt params are a short pitch-dropping shot', () => {
+    const p = enemyBoltParams();
+    expect(p).toEqual({ startFreq: 520, endFreq: 140, duration: 0.16, gain: 0.14 });
+    expect(p.startFreq).toBeGreaterThan(p.endFreq);
+  });
+
+  function enemyAt(x: number, y: number, z: number, active = true): Enemy {
+    const enemy = createEnemies(1)[0]!;
+    enemy.active = active;
+    enemy.position = { x, y, z };
+    return enemy;
+  }
+
+  it('nearestEnemyDistance is Infinity with no active hunter', () => {
+    expect(nearestEnemyDistance({ ship: { position: { x: 0, y: 0, z: 0 } }, enemies: [] })).toBe(Infinity);
+    expect(nearestEnemyDistance({ ship: { position: { x: 0, y: 0, z: 0 } }, enemies: [enemyAt(1, 0, 0, false)] })).toBe(Infinity);
+  });
+
+  it('nearestEnemyCenter returns the nearest active hunter position', () => {
+    const out: Vec3 = { x: 9, y: 9, z: 9 };
+    const state = { ship: { position: { x: 0, y: 0, z: 0 } }, enemies: [enemyAt(20, 0, 0), enemyAt(3, 0, 0)] };
+    expect(nearestEnemyCenter(state, out)).toBeCloseTo(3);
+    expect(out).toEqual({ x: 3, y: 0, z: 0 });
+    expect(nearestEnemyCenter({ ship: { position: { x: 0, y: 0, z: 0 } }, enemies: [] }, out)).toBe(Infinity);
+    expect(out).toEqual({ x: 3, y: 0, z: 0 }); // untouched on miss
+  });
+
+  it('hunterAlarmParams is null beyond range and rises as the hunter closes', () => {
+    expect(hunterAlarmParams(SIREN_RANGE + 0.1)).toBeNull();
+    expect(hunterAlarmParams(Number.POSITIVE_INFINITY)).toBeNull();
+    const edge = hunterAlarmParams(SIREN_RANGE)!;
+    expect(edge.intensity).toBe(0);
+    expect(edge.baseFreq).toBe(380);
+    const contact = hunterAlarmParams(0)!;
+    expect(contact.intensity).toBe(1);
+    expect(contact.baseFreq).toBe(700);
+    expect(contact.vibratoRate).toBeCloseTo(6.5);
+    expect(contact.vibratoDepth).toBeCloseTo(45);
+    expect(contact.gain).toBe(0.12);
+    const near = hunterAlarmParams(2)!;
+    const far = hunterAlarmParams(6)!;
+    expect(near.baseFreq).toBeGreaterThan(far.baseFreq);
+    expect(near.vibratoDepth).toBeGreaterThan(far.vibratoDepth);
   });
 });
 

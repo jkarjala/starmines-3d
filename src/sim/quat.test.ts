@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createQuat, quatConjugate, quatIdentity, quatMultiply, quatNormalize, quatRotateVec, quatSetAxisAngle, quatSlerp } from './quat';
+import { createQuat, quatConjugate, quatFromUnitVectors, quatIdentity, quatMultiply, quatNormalize, quatRotateVec, quatSetAxisAngle, quatSlerp } from './quat';
 import { createVec3 } from './vec3';
 
 describe('quat', () => {
@@ -107,6 +107,28 @@ describe('quat', () => {
     const expected = createVec3(0, 0, -1);
     quatRotateVec(expected, b, expected);
     expect(v).toEqual(expected);
+  });
+
+  it('quatFromUnitVectors rotates -Z onto +X and is identity for equal vectors', () => {
+    const q = createQuat();
+    quatFromUnitVectors(q, { x: 0, y: 0, z: -1 }, { x: 1, y: 0, z: 0 });
+    const out = createVec3();
+    quatRotateVec(out, q, { x: 0, y: 0, z: -1 });
+    expect(out.x).toBeCloseTo(1);
+    expect(out.y).toBeCloseTo(0);
+    expect(out.z).toBeCloseTo(0);
+    quatFromUnitVectors(q, { x: 0, y: 1, z: 0 }, { x: 0, y: 1, z: 0 });
+    expect(q).toEqual({ x: 0, y: 0, z: 0, w: 1 });
+  });
+
+  it('quatFromUnitVectors handles antiparallel vectors', () => {
+    const q = createQuat();
+    quatFromUnitVectors(q, { x: 0, y: 0, z: -1 }, { x: 0, y: 0, z: 1 });
+    const out = createVec3();
+    quatRotateVec(out, q, { x: 0, y: 0, z: -1 });
+    expect(out.x).toBeCloseTo(0);
+    expect(out.y).toBeCloseTo(0);
+    expect(out.z).toBeCloseTo(1);
   });
 
   it('alias-safety for multiply and rotate', () => {

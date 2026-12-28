@@ -1,0 +1,347 @@
+import { describe, expect, it } from 'vitest';
+import { DEFAULT_CONFIG } from './config';
+import {
+  checkEnemyBoltMineCollisions,
+  checkEnemyBoltShipCollisions,
+  checkHunterMineCollisions,
+  checkLaserBoltCollisions,
+  checkLaserHunterCollisions,
+  checkShipHunterCollisions,
+  hasLineOfSight,
+  spawnHunters,
+  updateEnemies,
+} from './enemies';
+import type { Enemy } from './enemies';
+import { createSimState } from './game';
+import type { SimState } from './game';
+import { seedWaveRng, spawnWave } from './mines';
+
+const dt = DEFAULT_CONFIG.dt;
+
+function freshState(wave: number): SimState {
+  const state = createSimState(DEFAULT_CONFIG);
+  state.wave = wave;
+  return state;
+}
+
+function activeEnemies(state: SimState): Enemy[] {
+  return state.enemies.filter((e) => e.active);
+}
+
+function placeEnemy(state: SimState, index: number, kind: Enemy['kind'], x: number, y: number, z: number): Enemy {
+  const enemy = state.enemies[index]!;
+  enemy.active = true;
+  enemy.kind = kind;
+  enemy.position = { x, y, z };
+  enemy.velocity = { x: 0, y: 0, z: 0 };
+  enemy.orientation = { x: 0, y: 0, z: 0, w: 1 };
+  enemy.state = kind === 'skirmisher' ? 'orbit' : 'drift';
+  enemy.timer = 0;
+  enemy.cooldownTimer = 0;
+  enemy.radius = kind === 'skirmisher' ? DEFAULT_CONFIG.skirmisherRadius : DEFAULT_CONFIG.lancerRadius;
+  enemy.score = kind === 'skirmisher' ? DEFAULT_CONFIG.skirmisherScore : DEFAULT_CONFIG.lancerScore;
+  return enemy;
+}
+
+describe('spawnHunters', () => {
+  it('spawns no hunters before wave 4', () => {
+    const state = freshState(3);
+    spawnHunters(state, DEFAULT_CONFIG);
+    expect(activeEnemies(state)).toHaveLength(0);
+  });
+
+  it('spawns one magenta lancer alone on waves 4-7', () => {
+    for (const wave of [4, 5, 7]) {
+      const state = freshState(wave);
+      spawnHunters(state, DEFAULT_CONFIG);
+      const active = activeEnemies(state);
+      expect(active).toHaveLength(1);
+      expect(active[0]!.kind).toBe('lancer');
+      expect(active[0]!.radius).toBe(DEFAULT_CONFIG.lancerRadius);
+      expect(active[0]!.score).toBe(DEFAULT_CONFIG.lancerScore);
+    }
+  });
+
+  it('spawns one orange skirmisher alone on waves 8-11', () => {
+    for (const wave of [8, 9, 11]) {
+      const state = freshState(wave);
+      spawnHunters(state, DEFAULT_CONFIG);
+      const active = activeEnemies(state);
+      expect(active).toHaveLength(1);
+      expect(active[0]!.kind).toBe('skirmisher');
+      expect(active[0]!.radius).toBe(DEFAULT_CONFIG.skirmisherRadius);
+      expect(active[0]!.score).toBe(DEFAULT_CONFIG.skirmisherScore);
+    }
+  });
+
+  it('spawns one of each on waves 12-15 and two of each from wave 16', () => {
+    for (const wave of [12, 13, 15]) {
+      const state = freshState(wave);
+      spawnHunters(state, DEFAULT_CONFIG);
+      expect(activeEnemies(state).map((e) => e.kind)).toEqual(['skirmisher', 'lancer']);
+    }
+    for (const wave of [16, 20]) {
+      const state = freshState(wave);
+      spawnHunters(state, DEFAULT_CONFIG);
+      const active = activeEnemies(state);
+      expect(active.map((e) => e.kind)).toEqual(['skirmisher', 'skirmisher', 'lancer', 'lancer']);
+      expect(active[0]!.radius).toBe(DEFAULT_CONFIG.skirmisherRadius);
+      expect(active[0]!.score).toBe(DEFAULT_CONFIG.skirmisherScore);
+      expect(active[2]!.radius).toBe(DEFAULT_CONFIG.lancerRadius);
+      expect(active[2]!.score).toBe(DEFAULT_CONFIG.lancerScore);
+    }
+  });
+
+  it('deactivates all enemies and bolts on respawn', () => {
+    const state = freshState(16);
+    spawnHunters(state, DEFAULT_CONFIG);
+    state.enemyBolts[0]!.active = true;
+    state.enemyBolts[0]!.life = 1;
+    state.wave = 1;
+    spawnHunters(state, DEFAULT_CONFIG);
+    expect(activeEnemies(state)).toHaveLength(0);
+    expect(state.enemyBolts.every((b) => !b.active && b.life === 0)).toBe(true);
+  });
+
+  it('is deterministic for a given wave seed', () => {
+    const a = freshState(8);
+    const b = freshState(8);
+    for (const state of [a, b]) {
+      seedWaveRng(state, DEFAULT_CONFIG);
+      spawnWave(state, DEFAULT_CONFIG);
+      spawnHunters(state, DEFAULT_CONFIG);
+    }
+    expect(a.enemies.map((e) => e.position)).toEqual(b.enemies.map((e) => e.position));
+    expect(a.enemies.map((e) => e.velocity)).toEqual(b.enemies.map((e) => e.velocity));
+  });
+
+  it('places hunters inside the outer box, outside the core, away from spawn', () => {
+    const state = freshState(16);
+    seedWaveRng(state, DEFAULT_CONFIG);
+    spawnWave(state, DEFAULT_CONFIG);
+    spawnHunters(state, DEFAULT_CONFIG);
+    const { outerHalf, coreHalf } = DEFAULT_CONFIG.arena;
+    for (const enemy of activeEnemies(state)) {
+      expect(Math.abs(enemy.position.x)).toBeLessThanOrEqual(outerHalf.x - enemy.radius - 1 + 1e-9);
+      expect(Math.abs(enemy.position.y)).toBeLessThanOrEqual(outerHalf.y - enemy.radius - 1 + 1e-9);
+      expect(Math.abs(enemy.position.z)).toBeLessThanOrEqual(outerHalf.z - enemy.radius - 1 + 1e-9);
+      const insideCore = Math.abs(enemy.position.x) <= coreHalf.x + enemy.radius + 2 &&
+        Math.abs(enemy.position.y) <= coreHalf.y + enemy.radius + 2 &&
+        Math.abs(enemy.position.z) <= coreHalf.z + enemy.radius + 2;
+      expect(insideCore).toBe(false);
+      const dx = enemy.position.x - DEFAULT_CONFIG.spawnPosition.x;
+      const dy = enemy.position.y - DEFAULT_CONFIG.spawnPosition.y;
+      const dz = enemy.position.z - DEFAULT_CONFIG.spawnPosition.z;
+      expect(Math.hypot(dx, dy, dz)).toBeGreaterThanOrEqual(15 - 1e-9);
+    }
+  });
+
+  it('spawns on the far side of the core with blocked line-of-sight to spawn', () => {
+    for (const wave of [4, 8, 16]) {
+      const state = freshState(wave);
+      seedWaveRng(state, DEFAULT_CONFIG);
+      spawnWave(state, DEFAULT_CONFIG);
+      spawnHunters(state, DEFAULT_CONFIG);
+      const { spawnPosition, arena } = DEFAULT_CONFIG;
+      for (const enemy of activeEnemies(state)) {
+        const dot = enemy.position.x * spawnPosition.x +
+          enemy.position.y * spawnPosition.y +
+          enemy.position.z * spawnPosition.z;
+        expect(dot).toBeLessThan(0);
+        expect(hasLineOfSight(enemy.position, spawnPosition, arena.coreHalf)).toBe(false);
+      }
+    }
+  });
+
+  it('falls back to a far-side, core-blocked point when sampling fails', () => {
+    const state = freshState(16);
+    // Constant 0.5 samples the core center, which is always rejected.
+    state.rng = { next: () => 0.5 };
+    spawnHunters(state, DEFAULT_CONFIG);
+    const { spawnPosition, arena } = DEFAULT_CONFIG;
+    for (const enemy of activeEnemies(state)) {
+      const dot = enemy.position.x * spawnPosition.x +
+        enemy.position.y * spawnPosition.y +
+        enemy.position.z * spawnPosition.z;
+      expect(dot).toBeLessThan(0);
+      expect(hasLineOfSight(enemy.position, spawnPosition, arena.coreHalf)).toBe(false);
+    }
+  });
+
+  it('starts hunters on the spawn grace cooldown', () => {
+    const state = freshState(4);
+    spawnHunters(state, DEFAULT_CONFIG);
+    expect(DEFAULT_CONFIG.hunterSpawnGrace).toBe(2.5);
+    for (const enemy of activeEnemies(state)) {
+      expect(enemy.cooldownTimer).toBe(DEFAULT_CONFIG.hunterSpawnGrace);
+    }
+  });
+});
+
+describe('hasLineOfSight', () => {
+  const core = DEFAULT_CONFIG.arena.coreHalf;
+
+  it('clear when the segment misses the core', () => {
+    expect(hasLineOfSight({ x: 20, y: 0, z: 20 }, { x: 20, y: 0, z: -20 }, core)).toBe(true);
+    expect(hasLineOfSight({ x: 0, y: 20, z: 28 }, { x: 0, y: 20, z: -28 }, core)).toBe(true);
+  });
+
+  it('blocked when the segment passes through the core', () => {
+    expect(hasLineOfSight({ x: 0, y: 0, z: 28 }, { x: 0, y: 0, z: -28 }, core)).toBe(false);
+    expect(hasLineOfSight({ x: 20, y: 0, z: 0 }, { x: -20, y: 0, z: 0 }, core)).toBe(false);
+  });
+
+  it('blocked when an endpoint is inside the core', () => {
+    expect(hasLineOfSight({ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 28 }, core)).toBe(false);
+    expect(hasLineOfSight({ x: 0, y: 0, z: 28 }, { x: 0, y: 0, z: 5 }, core)).toBe(false);
+  });
+});
+
+describe('updateEnemies', () => {
+  it('freezes hunters and bolts while spawnHoldTimer > 0', () => {
+    const state = freshState(4);
+    const enemy = placeEnemy(state, 0, 'skirmisher', 0, 0, 20);
+    enemy.velocity = { x: 0, y: 0, z: 14 };
+    state.spawnHoldTimer = 1;
+    updateEnemies(state, dt, DEFAULT_CONFIG);
+    expect(enemy.position).toEqual({ x: 0, y: 0, z: 20 });
+    expect(enemy.state).toBe('orbit');
+  });
+
+  it('skirmisher charges in range with clear LOS, then fires a bolt', () => {
+    const state = freshState(4);
+    const enemy = placeEnemy(state, 0, 'skirmisher', 0, 0, 20);
+    enemy.velocity = { x: 0, y: 0, z: 14 };
+    updateEnemies(state, dt, DEFAULT_CONFIG);
+    expect(enemy.state).toBe('charge');
+    expect(enemy.velocity).toEqual({ x: 0, y: 0, z: 0 });
+    for (let i = 0; i < Math.ceil(DEFAULT_CONFIG.skirmisherChargeDuration / dt) + 1; i++) {
+      updateEnemies(state, dt, DEFAULT_CONFIG);
+    }
+    expect(enemy.state).toBe('orbit');
+    expect(enemy.cooldownTimer).toBeCloseTo(DEFAULT_CONFIG.skirmisherCooldown);
+    expect(state.flags.enemyBoltFired).toBe(true);
+    expect(state.enemyBolts.some((b) => b.active)).toBe(true);
+  });
+
+  it('skirmisher does not charge through the core', () => {
+    const state = freshState(4);
+    const enemy = placeEnemy(state, 0, 'skirmisher', 0, 0, -20);
+    enemy.velocity = { x: 0, y: 0, z: 14 };
+    updateEnemies(state, dt, DEFAULT_CONFIG);
+    expect(enemy.state).toBe('orbit');
+  });
+
+  it('lancer locks onto the ship, then dashes at dash speed', () => {
+    const state = freshState(8);
+    const enemy = placeEnemy(state, 0, 'lancer', 0, 0, 20);
+    updateEnemies(state, dt, DEFAULT_CONFIG);
+    expect(enemy.state).toBe('lock');
+    expect(enemy.lockedTarget).toEqual({ x: 0, y: 0, z: 28 });
+    expect(enemy.velocity).toEqual({ x: 0, y: 0, z: 0 });
+    for (let i = 0; i < Math.ceil(DEFAULT_CONFIG.lancerLockDuration / dt) + 1; i++) {
+      updateEnemies(state, dt, DEFAULT_CONFIG);
+    }
+    expect(enemy.state).toBe('dash');
+    expect(Math.hypot(enemy.velocity.x, enemy.velocity.y, enemy.velocity.z)).toBeCloseTo(DEFAULT_CONFIG.lancerDashSpeed);
+  });
+
+  it('enemy bolts move and expire', () => {
+    const state = freshState(4);
+    const bolt = state.enemyBolts[0]!;
+    bolt.active = true;
+    bolt.position = { x: 0, y: 0, z: 20 };
+    bolt.velocity = { x: 0, y: 0, z: 60 };
+    bolt.life = dt / 2;
+    updateEnemies(state, dt, DEFAULT_CONFIG);
+    expect(bolt.active).toBe(false);
+    expect(bolt.life).toBe(0);
+  });
+});
+
+describe('hunter collisions', () => {
+  it('laser kills a hunter, scores, and records a hunter explosion', () => {
+    const state = freshState(4);
+    const enemy = placeEnemy(state, 0, 'skirmisher', 0, 0, 20);
+    const laser = state.lasers[0]!;
+    laser.active = true;
+    laser.position = { x: 0, y: 0, z: 20 };
+    checkLaserHunterCollisions(state, DEFAULT_CONFIG);
+    expect(laser.active).toBe(false);
+    expect(enemy.active).toBe(false);
+    expect(state.score).toBe(DEFAULT_CONFIG.skirmisherScore);
+    expect(state.explosions.some((e) => e.active && e.kind === 'hunter')).toBe(true);
+  });
+
+  it('laser destroys an enemy bolt without scoring', () => {
+    const state = freshState(4);
+    const bolt = state.enemyBolts[0]!;
+    bolt.active = true;
+    bolt.position = { x: 0, y: 0, z: 20 };
+    const laser = state.lasers[0]!;
+    laser.active = true;
+    laser.position = { x: 0, y: 0, z: 20 };
+    checkLaserBoltCollisions(state, DEFAULT_CONFIG);
+    expect(laser.active).toBe(false);
+    expect(bolt.active).toBe(false);
+    expect(state.score).toBe(0);
+  });
+
+  it('enemy bolt damages the ship; god mode only deactivates the bolt', () => {
+    const state = freshState(4);
+    const bolt = state.enemyBolts[0]!;
+    bolt.active = true;
+    bolt.position = { ...state.ship.position };
+    checkEnemyBoltShipCollisions(state, DEFAULT_CONFIG);
+    expect(bolt.active).toBe(false);
+    expect(state.hull).toBe(DEFAULT_CONFIG.startHull - 1);
+    expect(state.dying).toBe(true);
+
+    const godState = freshState(4);
+    const godBolt = godState.enemyBolts[0]!;
+    godBolt.active = true;
+    godBolt.position = { ...godState.ship.position };
+    checkEnemyBoltShipCollisions(godState, DEFAULT_CONFIG, true);
+    expect(godBolt.active).toBe(false);
+    expect(godState.hull).toBe(DEFAULT_CONFIG.startHull);
+    expect(godState.dying).toBe(false);
+  });
+
+  it('ship-hunter contact deactivates the hunter and damages the ship', () => {
+    const state = freshState(4);
+    const enemy = placeEnemy(state, 0, 'skirmisher', state.ship.position.x, state.ship.position.y, state.ship.position.z);
+    checkShipHunterCollisions(state, DEFAULT_CONFIG);
+    expect(enemy.active).toBe(false);
+    expect(state.hull).toBe(DEFAULT_CONFIG.startHull - 1);
+  });
+
+  it('hunter destroys a mine and survives', () => {
+    const state = freshState(4);
+    const enemy = placeEnemy(state, 0, 'skirmisher', 0, 0, 20);
+    const mine = state.mines[0]!;
+    mine.active = true;
+    mine.position = { x: 0, y: 0, z: 20 };
+    mine.bobPhase = 0;
+    mine.bobAxis = { x: 0, y: 1, z: 0 };
+    mine.spawnAge = Number.POSITIVE_INFINITY;
+    checkHunterMineCollisions(state, DEFAULT_CONFIG);
+    expect(mine.active).toBe(false);
+    expect(enemy.active).toBe(true);
+  });
+
+  it('enemy bolt destroys a mine and is spent', () => {
+    const state = freshState(4);
+    const bolt = state.enemyBolts[0]!;
+    bolt.active = true;
+    bolt.position = { x: 0, y: 0, z: 20 };
+    const mine = state.mines[0]!;
+    mine.active = true;
+    mine.position = { x: 0, y: 0, z: 20 };
+    mine.bobPhase = 0;
+    mine.bobAxis = { x: 0, y: 1, z: 0 };
+    mine.spawnAge = Number.POSITIVE_INFINITY;
+    checkEnemyBoltMineCollisions(state, DEFAULT_CONFIG);
+    expect(bolt.active).toBe(false);
+    expect(mine.active).toBe(false);
+  });
+});

@@ -1,3 +1,4 @@
+import type { Enemy } from '../sim/enemies';
 import { MINE_BOB_AMPLITUDE } from '../sim/mines';
 import type { Mine } from '../sim/mines';
 import type { Pickup } from '../sim/pickups';
@@ -165,12 +166,101 @@ export interface ExplosionSoundParams {
 }
 
 // Filtered noise burst plus a sub-bass sine drop. Ship hits are
-// longer, lower, and louder than mine hits.
-export function explosionParams(kind: 'mine' | 'ship'): ExplosionSoundParams {
+// longer, lower, and louder than mine hits; hunter kills sit between.
+export function explosionParams(kind: 'mine' | 'ship' | 'hunter'): ExplosionSoundParams {
   if (kind === 'ship') {
     return { duration: 1.9, noiseStartFreq: 1000, noiseEndFreq: 55, subFreq: 38, gain: 0.8, subGain: 0.7 };
   }
+  if (kind === 'hunter') {
+    return { duration: 1.3, noiseStartFreq: 1200, noiseEndFreq: 70, subFreq: 48, gain: 0.65, subGain: 0.58 };
+  }
   return { duration: 0.85, noiseStartFreq: 1400, noiseEndFreq: 90, subFreq: 58, gain: 0.5, subGain: 0.45 };
+}
+
+export interface EnemyBoltSoundParams {
+  startFreq: number;
+  endFreq: number;
+  duration: number;
+  gain: number;
+}
+
+// Pitch-dropping sawtooth shot for hunter bolts: lower and quieter
+// than the player's laser so the two read as different sources.
+export function enemyBoltParams(): EnemyBoltSoundParams {
+  return { startFreq: 520, endFreq: 140, duration: 0.16, gain: 0.14 };
+}
+
+export interface NearestEnemyState {
+  ship: { position: Vec3 };
+  enemies: readonly Enemy[];
+}
+
+// Position of the nearest active hunter, written into `out`, and its
+// distance from the ship — or Infinity (and `out` untouched) when no
+// hunter is active. Hunters have no bob, so the position is exact.
+export function nearestEnemyCenter(state: NearestEnemyState, out: Vec3): number {
+  let best = Number.POSITIVE_INFINITY;
+  let bestEnemy: Enemy | undefined;
+  for (let i = 0; i < state.enemies.length; i++) {
+    const enemy = state.enemies[i];
+    if (!enemy || !enemy.active) continue;
+    const dx = state.ship.position.x - enemy.position.x;
+    const dy = state.ship.position.y - enemy.position.y;
+    const dz = state.ship.position.z - enemy.position.z;
+    const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+    if (dist < best) {
+      best = dist;
+      bestEnemy = enemy;
+    }
+  }
+  if (!bestEnemy) return Number.POSITIVE_INFINITY;
+  out.x = bestEnemy.position.x;
+  out.y = bestEnemy.position.y;
+  out.z = bestEnemy.position.z;
+  return best;
+}
+
+// Distance from the ship to the nearest active hunter, or Infinity
+// when no hunter is active.
+export function nearestEnemyDistance(state: NearestEnemyState): number {
+  let best = Number.POSITIVE_INFINITY;
+  for (let i = 0; i < state.enemies.length; i++) {
+    const enemy = state.enemies[i];
+    if (!enemy || !enemy.active) continue;
+    const dx = state.ship.position.x - enemy.position.x;
+    const dy = state.ship.position.y - enemy.position.y;
+    const dz = state.ship.position.z - enemy.position.z;
+    const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+    if (dist < best) best = dist;
+  }
+  return best;
+}
+
+export interface HunterAlarmParams {
+  intensity: number; // 0 at/beyond fullDistance, 1 at contact (pitch/vibrato only)
+  baseFreq: number;
+  vibratoRate: number; // Hz
+  vibratoDepth: number; // Hz of frequency wobble
+  gain: number;
+}
+
+// Lower, slower cousin of the mine siren for nearby hunters. Null
+// beyond range; gain is constant (the PannerNode owns falloff), as
+// with sirenParams.
+export function hunterAlarmParams(
+  distance: number,
+  range: number = SIREN_RANGE,
+  fullDistance: number = SIREN_FULL_DISTANCE,
+): HunterAlarmParams | null {
+  if (!Number.isFinite(distance) || distance > range) return null;
+  const intensity = Math.min(Math.max(1 - distance / fullDistance, 0), 1);
+  return {
+    intensity,
+    baseFreq: 380 + 320 * intensity,
+    vibratoRate: 4.5 + 2 * intensity,
+    vibratoDepth: 15 + 30 * intensity,
+    gain: 0.12,
+  };
 }
 
 export interface NearestMineState {

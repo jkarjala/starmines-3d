@@ -62,6 +62,9 @@ export interface InputState {
   // Whether the camera ray hit a mine (and which pool slot, -1 = none).
   aimHitMine: boolean;
   aimHitMineIndex: number;
+  // Whether the camera ray hit a hunter (and which pool slot, -1 = none).
+  aimHitEnemy: boolean;
+  aimHitEnemyIndex: number;
   locked: boolean;
   // Set on first touch (see src/input/touchInput.ts); used only for the
   // controls-hint text swap.
@@ -88,6 +91,8 @@ export function createInputState(): InputState {
     aimTargetPoint: { x: 0, y: 0, z: 0 },
     aimHitMine: false,
     aimHitMineIndex: -1,
+    aimHitEnemy: false,
+    aimHitEnemyIndex: -1,
     locked: false,
     touchMode: false,
   };
@@ -116,6 +121,8 @@ export function resetInputState(input: InputState): void {
   input.aimTargetPoint.z = 0;
   input.aimHitMine = false;
   input.aimHitMineIndex = -1;
+  input.aimHitEnemy = false;
+  input.aimHitEnemyIndex = -1;
   input.locked = false;
   input.touchMode = false;
 }

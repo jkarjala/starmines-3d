@@ -241,7 +241,7 @@ export function updateMines(state: SimState, dt: number, config: SimConfig): voi
 // Record a one-shot explosion cue for the render layer. First inactive
 // slot wins; overwrites slot 0 when the pool is full. `velocity` must be
 // captured before the source is deactivated / its velocity zeroed.
-function recordExplosion(state: SimState, kind: 'mine' | 'ship', x: number, y: number, z: number, velocity: Vec3): void {
+export function recordExplosion(state: SimState, kind: 'mine' | 'ship' | 'hunter', x: number, y: number, z: number, velocity: Vec3): void {
   let slot = state.explosions[0];
   for (let i = 0; i < state.explosions.length; i++) {
     const candidate = state.explosions[i];
@@ -307,6 +307,23 @@ export function checkLaserMineCollisions(state: SimState, config: SimConfig): vo
   }
 }
 
+// Shared ship-damage path for mines, hunters, and enemy bolts:
+// records the 'ship' explosion (capturing velocity before it is
+// zeroed), then — unless god mode — decrements hull, zeroes velocity,
+// and enters the death sequence. God mode still records the explosion
+// but leaves hull, velocity, and the death sequence untouched.
+export function damageShip(state: SimState, config: SimConfig, god = false): void {
+  recordExplosion(state, 'ship', state.ship.position.x, state.ship.position.y, state.ship.position.z, state.ship.velocity);
+  if (!god) {
+    state.hull -= 1;
+    state.ship.velocity.x = 0;
+    state.ship.velocity.y = 0;
+    state.ship.velocity.z = 0;
+    state.dying = true;
+    state.deathTimer = config.deathDelay;
+  }
+}
+
 // Ship sphere vs mine sphere at the bobbed center: first hit per
 // step only. Decrements hull, deactivates the mine, and enters the
 // death sequence: the ship stays at the impact point (velocity
@@ -326,16 +343,7 @@ export function checkShipMineCollisions(state: SimState, config: SimConfig, god 
     const r = shipRadius + mineCurrentRadius(mine, config) * MINE_HIT_RADIUS_SCALE;
     if (dx * dx + dy * dy + dz * dz < r * r) {
       mine.active = false;
-      // Before the velocity is zeroed below, so the burst inherits it.
-      recordExplosion(state, 'ship', state.ship.position.x, state.ship.position.y, state.ship.position.z, state.ship.velocity);
-      if (!god) {
-        state.hull -= 1;
-        state.ship.velocity.x = 0;
-        state.ship.velocity.y = 0;
-        state.ship.velocity.z = 0;
-        state.dying = true;
-        state.deathTimer = config.deathDelay;
-      }
+      damageShip(state, config, god);
       state.flags.shipHitMine = true;
       break; // only first hit per step
     }

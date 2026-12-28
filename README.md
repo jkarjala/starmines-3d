@@ -106,6 +106,16 @@ inner core walls.
 A faint 3D sightline shows the laser path to the first point it will hit
 (a mine or a wall) and highlights a targeted mine.
 
+From wave 4, active hunter enemies join the mines. Orange Skirmishers
+(radius 1.4, +300) orbit the ship and, when within 45 u with a clear
+line of sight, freeze and fire a bolt at you; they appear alone on
+waves 8–11. Magenta Lancers (radius 1.7, +400) drift toward you, lock
+on, then dash straight at your locked position; they appear alone on
+waves 4–7. Waves 12–15 have one of each, and from wave 16 there are
+two of each. Hunters destroy mines
+they touch, and their bolts can be shot down. Aiming at a hunter
+turns the reticle red, and a low alarm sounds when one is near.
+
 From wave 2, 1–2 mines per wave are gold Gold Carriers (radius 1.9,
 +200). Laser-destroying one drops a pickup pod that drifts for 15 s
 and magnet-pulls toward the ship within 13 u. Waves 2–5 always drop
@@ -146,7 +156,9 @@ that follows your 6-DOF thrust input and ship speed; lasers drop in
 pitch, laser locks chirp, wall bounces thump with an FM metallic
 ring scaled by impact speed, explosions combine filtered noise with a
 sub-bass drop, and a vibrato siren warns when a mine is within 16
-units, rising from half volume to full by 8 units. Mine, explosion,
+units, rising from half volume to full by 8 units. Hunter bolts have
+their own shot sound, and a lower alarm warns when a hunter is near.
+Mine, explosion,
 and laser sounds are directional (native HRTF `PannerNode`s with the
 listener at the ship), so you can hear which way a mine or explosion
 is; thrust, bounces, fanfares, and chirps stay centered. Clearing a

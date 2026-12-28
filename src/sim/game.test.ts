@@ -25,6 +25,22 @@ describe('createSimState', () => {
     expect(state.explosions.every((e) => e.id === 0)).toBe(true);
     expect(state.nextExplosionId).toBe(0);
     expect(typeof state.rng.next).toBe('function');
+    expect(state.enemies.length).toBe(DEFAULT_CONFIG.enemyPoolSize);
+    expect(state.enemies.every((e) => !e.active)).toBe(true);
+    expect(state.enemyBolts.length).toBe(DEFAULT_CONFIG.enemyBoltPoolSize);
+    expect(state.enemyBolts.every((b) => !b.active)).toBe(true);
+  });
+
+  it('resetSim spawns hunters from wave 4 and none before', () => {
+    const state = createSimState(DEFAULT_CONFIG);
+    resetSim(state, DEFAULT_CONFIG, 3);
+    expect(state.enemies.every((e) => !e.active)).toBe(true);
+    resetSim(state, DEFAULT_CONFIG, 4);
+    const active = state.enemies.filter((e) => e.active);
+    expect(active).toHaveLength(1);
+    expect(active[0]!.kind).toBe('lancer');
+    resetSim(state, DEFAULT_CONFIG, 16);
+    expect(state.enemies.filter((e) => e.active)).toHaveLength(4);
   });
 });
 

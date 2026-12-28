@@ -9,11 +9,14 @@ import {
   PICKUP_CHIME_TONES,
   bounceParams,
   computeListenerPose,
+  enemyBoltParams,
   explosionParams,
   fanfareNotes,
   growingParams,
+  hunterAlarmParams,
   laserParams,
   mostGrownMineCenter,
+  nearestEnemyCenter,
   nearestMineCenter,
   nearestPullingPodDistance,
   shouldPlayFanfare,
@@ -34,10 +37,10 @@ import type { ListenerPose } from './soundMath';
 // Continuous paths allocate nothing; one-shot effects allocate
 // AudioNodes per event, as WebAudio requires.
 // Directional audio: the listener sits at the ship and mine /
-// explosion sources route through HRTF PannerNodes (inverse
-// falloff, refDistance PANNER_REF_DISTANCE); the laser uses an
-// equalpower panner. Thrust, wall-bounce, fanfare, and lock
-// chirps stay non-positional (ship-local feedback / UI cues).
+// hunter / explosion sources route through HRTF PannerNodes
+// (inverse falloff, refDistance PANNER_REF_DISTANCE); the laser
+// uses an equalpower panner. Thrust, wall-bounce, fanfare, and
+// lock chirps stay non-positional (ship-local feedback / UI cues).
 
 export interface SoundEngine {
   // Create the AudioContext and continuous voices. Must be called
@@ -81,6 +84,14 @@ interface TractorVoice {
   gain: GainNode;
 }
 
+interface HunterAlarmVoice {
+  osc: OscillatorNode;
+  gain: GainNode;
+  lfo: OscillatorNode;
+  lfoGain: GainNode;
+  panner: PannerNode;
+}
+
 export function createSoundEngine(config: SimConfig): SoundEngine {
   let ctx: AudioContext | null = null;
   let master: GainNode | null = null;
@@ -89,6 +100,7 @@ export function createSoundEngine(config: SimConfig): SoundEngine {
   let siren: SirenVoice | null = null;
   let growing: GrowingVoice | null = null;
   let tractor: TractorVoice | null = null;
+  let hunterAlarm: HunterAlarmVoice | null = null;
   let muted = false;
   let lastResumeAttempt = 0;
   let prevLocked = false;
@@ -246,6 +258,28 @@ export function createSoundEngine(config: SimConfig): SoundEngine {
     tractorGainNode.connect(master);
     tractorOsc.start();
     tractor = { osc: tractorOsc, gain: tractorGainNode };
+
+    // Hunter alarm: sine + vibrato LFO, gain 0 until a hunter comes
+    // within range (driven in sync()). Panned toward the nearest
+    // hunter; the panner owns distance falloff.
+    const alarmOsc = ctx.createOscillator();
+    alarmOsc.type = 'sine';
+    alarmOsc.frequency.value = 380;
+    const alarmGainNode = ctx.createGain();
+    alarmGainNode.gain.value = 0;
+    const alarmPanner = createPanner();
+    alarmOsc.connect(alarmGainNode);
+    alarmGainNode.connect(alarmPanner);
+    alarmPanner.connect(master);
+    const alarmLfo = ctx.createOscillator();
+    alarmLfo.frequency.value = 4.5;
+    const alarmLfoGain = ctx.createGain();
+    alarmLfoGain.gain.value = 0;
+    alarmLfo.connect(alarmLfoGain);
+    alarmLfoGain.connect(alarmOsc.frequency);
+    alarmOsc.start();
+    alarmLfo.start();
+    hunterAlarm = { osc: alarmOsc, gain: alarmGainNode, lfo: alarmLfo, lfoGain: alarmLfoGain, panner: alarmPanner };
   }
 
   function playLaser(state: SimState): void {
@@ -266,6 +300,33 @@ export function createSoundEngine(config: SimConfig): SoundEngine {
     panner.connect(master);
     const osc = ctx.createOscillator();
     osc.type = 'square';
+    osc.frequency.setValueAtTime(p.startFreq, t);
+    osc.frequency.exponentialRampToValueAtTime(p.endFreq, t + p.duration);
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(p.gain, t);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + p.duration);
+    osc.connect(gain);
+    gain.connect(panner);
+    osc.onended = () => {
+      osc.disconnect();
+      gain.disconnect();
+      panner.disconnect();
+    };
+    osc.start(t);
+    osc.stop(t + p.duration + 0.02);
+  }
+
+  function playEnemyBolt(state: SimState): void {
+    if (!ctx || !master) return;
+    const p = enemyBoltParams();
+    const t = ctx.currentTime;
+    // Panned from the firing hunter (flags.enemyBoltPosition), so a
+    // bolt from behind sounds behind.
+    const panner = createPanner();
+    setPannerPosition(panner, state.flags.enemyBoltPosition);
+    panner.connect(master);
+    const osc = ctx.createOscillator();
+    osc.type = 'sawtooth';
     osc.frequency.setValueAtTime(p.startFreq, t);
     osc.frequency.exponentialRampToValueAtTime(p.endFreq, t + p.duration);
     const gain = ctx.createGain();
@@ -381,7 +442,7 @@ export function createSoundEngine(config: SimConfig): SoundEngine {
     modulator.stop(t + p.duration + 0.02);
   }
 
-  function playExplosion(kind: 'mine' | 'ship', position: Vec3): void {
+  function playExplosion(kind: 'mine' | 'ship' | 'hunter', position: Vec3): void {
     if (!ctx || !master || !noiseBuffer) return;
     const p = explosionParams(kind);
     const t = ctx.currentTime;
@@ -443,6 +504,7 @@ export function createSoundEngine(config: SimConfig): SoundEngine {
       if (!ctx || muted) return;
       updateListener(state);
       if (state.flags.laserFired) playLaser(state);
+      if (state.flags.enemyBoltFired) playEnemyBolt(state);
       if (state.flags.wallBounceSpeed > 0) playBounce(state.flags.wallBounceSpeed);
       if (state.flags.pickupCollected !== null) playPickupChime();
       if (shouldPlayFanfare(state)) playFanfare(state.wave);
@@ -517,6 +579,23 @@ export function createSoundEngine(config: SimConfig): SoundEngine {
         }
       }
 
+      // Hunter alarm: panned toward the nearest hunter; the panner
+      // owns distance falloff (gain is constant).
+      if (hunterAlarm) {
+        const distance = input.locked ? nearestEnemyCenter(state, sourcePos) : Number.POSITIVE_INFINITY;
+        const params = hunterAlarmParams(distance);
+        if (params) {
+          hunterAlarm.osc.frequency.setTargetAtTime(params.baseFreq, t, 0.05);
+          hunterAlarm.lfo.frequency.setTargetAtTime(params.vibratoRate, t, 0.05);
+          hunterAlarm.lfoGain.gain.setTargetAtTime(params.vibratoDepth, t, 0.05);
+          hunterAlarm.gain.gain.setTargetAtTime(params.gain, t, 0.05);
+          setPannerPosition(hunterAlarm.panner, sourcePos);
+        } else {
+          hunterAlarm.gain.gain.setTargetAtTime(0, t, 0.08);
+          hunterAlarm.lfoGain.gain.setTargetAtTime(0, t, 0.08);
+        }
+      }
+
       // Laser lock chirps.
       const locked = input.locked && input.aimHitMine;
       const sinceLast = lastLockChirpAt < 0 ? Number.POSITIVE_INFINITY : t - lastLockChirpAt;
@@ -545,6 +624,8 @@ export function createSoundEngine(config: SimConfig): SoundEngine {
         siren?.lfo.stop();
         growing?.osc.stop();
         tractor?.osc.stop();
+        hunterAlarm?.osc.stop();
+        hunterAlarm?.lfo.stop();
       } catch {
         // Already stopped / closed: nothing to clean up.
       }
@@ -556,6 +637,7 @@ export function createSoundEngine(config: SimConfig): SoundEngine {
       siren = null;
       growing = null;
       tractor = null;
+      hunterAlarm = null;
     },
   };
 }

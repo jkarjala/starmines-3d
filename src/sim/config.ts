@@ -56,6 +56,29 @@ export interface SimConfig {
   autoSteerRate: number; // 1/s: exponential approach rate for fanfare auto-steer (position + orientation)
   autoSteerMaxSpeed: number; // u/s: speed cap for fanfare auto-steer
   scorePerMine: number;
+  enemyPoolSize: number;
+  enemyBoltPoolSize: number;
+  skirmisherRadius: number;
+  lancerRadius: number;
+  skirmisherScore: number;
+  lancerScore: number;
+  skirmisherSpeed: number;
+  skirmisherTurnRate: number;
+  skirmisherChargeDuration: number;
+  skirmisherCooldown: number;
+  skirmisherFireRange: number;
+  skirmisherMinDistance: number;
+  skirmisherMaxDistance: number;
+  lancerDriftSpeed: number;
+  lancerTurnRate: number;
+  lancerLockDuration: number;
+  lancerDashSpeed: number;
+  lancerDashDuration: number;
+  lancerCooldown: number;
+  enemyBoltSpeed: number;
+  enemyBoltRadius: number;
+  enemyBoltLife: number;
+  hunterSpawnGrace: number;
   startHull: number;
   deathDelay: number; // seconds the camera holds on the ship explosion before respawn
   spawnPosition: Vec3;
@@ -105,6 +128,29 @@ export const DEFAULT_CONFIG: SimConfig = {
   autoSteerRate: 4.0,
   autoSteerMaxSpeed: 60,
   scorePerMine: 100,
+  enemyPoolSize: 4,
+  enemyBoltPoolSize: 16,
+  skirmisherRadius: 1.4,
+  lancerRadius: 1.7,
+  skirmisherScore: 300,
+  lancerScore: 400,
+  skirmisherSpeed: 14,
+  skirmisherTurnRate: 1.8,
+  skirmisherChargeDuration: 0.35,
+  skirmisherCooldown: 1.6,
+  skirmisherFireRange: 45,
+  skirmisherMinDistance: 18,
+  skirmisherMaxDistance: 26,
+  lancerDriftSpeed: 6,
+  lancerTurnRate: 1.0,
+  lancerLockDuration: 1.0,
+  lancerDashSpeed: 48,
+  lancerDashDuration: 2.5,
+  lancerCooldown: 3.0,
+  enemyBoltSpeed: 60,
+  enemyBoltRadius: 0.5,
+  enemyBoltLife: 3.5,
+  hunterSpawnGrace: 2.5,
   startHull: 3,
   deathDelay: 1.5,
   spawnPosition: { x: 0, y: 0, z: 28 },

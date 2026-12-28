@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_CONFIG } from '../sim/config';
+import { createEnemies } from '../sim/enemies';
+import type { Enemy } from '../sim/enemies';
 import type { Mine } from '../sim/mines';
 import { createVec3 } from '../sim/vec3';
 import { raycastAim } from './aim';
@@ -19,10 +21,25 @@ function makeMine(x: number, y: number, z: number, overrides: Partial<Mine> = {}
   };
 }
 
-function aim(origin: { x: number; y: number; z: number }, dir: { x: number; y: number; z: number }, mines: Mine[] = []) {
+function makeEnemy(x: number, y: number, z: number, overrides: Partial<Enemy> = {}): Enemy {
+  const enemy = createEnemies(1)[0]!;
+  enemy.active = true;
+  enemy.kind = 'skirmisher';
+  enemy.position = { x, y, z };
+  enemy.radius = DEFAULT_CONFIG.skirmisherRadius;
+  return { ...enemy, ...overrides };
+}
+
+function aim(
+  origin: { x: number; y: number; z: number },
+  dir: { x: number; y: number; z: number },
+  mines: Mine[] = [],
+  enemies: Enemy[] = [],
+) {
   const out = createVec3();
-  const hit = raycastAim(origin, dir, mines, DEFAULT_CONFIG, out);
-  return { hit, out };
+  const result: AimResult = { mineIndex: -1, enemyIndex: -1 };
+  const hit = raycastAim(origin, dir, mines, enemies, DEFAULT_CONFIG, out, result);
+  return { hit, out, result };
 }
 
 describe('raycastAim', () => {
@@ -83,12 +100,38 @@ describe('raycastAim', () => {
   });
 
   it('reports the hit mine index, -1 for arena hits', () => {
-    const result: AimResult = { mineIndex: 99 };
+    const result: AimResult = { mineIndex: 99, enemyIndex: 99 };
     const out = createVec3();
-  raycastAim({ x: 0, y: 0, z: 28 }, { x: 0, y: 0, z: -1 }, [makeMine(0, 0, 20), makeMine(0, 0, 15)], DEFAULT_CONFIG, out, result);
-  expect(result.mineIndex).toBe(0); // nearer along the ray: z=20 (t=6) beats z=15 (t=11)
-  raycastAim({ x: 0, y: 0, z: 28 }, { x: 0, y: 0, z: -1 }, [], DEFAULT_CONFIG, out, result);
+    raycastAim({ x: 0, y: 0, z: 28 }, { x: 0, y: 0, z: -1 }, [makeMine(0, 0, 20), makeMine(0, 0, 15)], [], DEFAULT_CONFIG, out, result);
+    expect(result.mineIndex).toBe(0); // nearer along the ray: z=20 (t=6) beats z=15 (t=11)
+    expect(result.enemyIndex).toBe(-1);
+    raycastAim({ x: 0, y: 0, z: 28 }, { x: 0, y: 0, z: -1 }, [], [], DEFAULT_CONFIG, out, result);
     expect(result.mineIndex).toBe(-1);
+    expect(result.enemyIndex).toBe(-1);
+  });
+
+  it('hits a hunter nearer than the arena', () => {
+    const { hit, out, result } = aim({ x: 0, y: 0, z: 28 }, { x: 0, y: 0, z: -1 }, [], [makeEnemy(0, 0, 20)]);
+    expect(hit).toBe(true);
+    expect(out.z).toBeCloseTo(21.4); // entry: 28 - (8 - skirmisher radius 1.4)
+    expect(result.enemyIndex).toBe(0);
+    expect(result.mineIndex).toBe(-1);
+  });
+
+  it('nearest of mine and hunter wins', () => {
+    const mineFirst = aim({ x: 0, y: 0, z: 28 }, { x: 0, y: 0, z: -1 }, [makeMine(0, 0, 20)], [makeEnemy(0, 0, 15)]);
+    expect(mineFirst.result.mineIndex).toBe(0);
+    expect(mineFirst.result.enemyIndex).toBe(-1);
+    const enemyFirst = aim({ x: 0, y: 0, z: 28 }, { x: 0, y: 0, z: -1 }, [makeMine(0, 0, 15)], [makeEnemy(0, 0, 20)]);
+    expect(enemyFirst.result.enemyIndex).toBe(0);
+    expect(enemyFirst.result.mineIndex).toBe(-1);
+  });
+
+  it('ignores inactive hunters', () => {
+    const { hit, out, result } = aim({ x: 0, y: 0, z: 28 }, { x: 0, y: 0, z: -1 }, [], [makeEnemy(0, 0, 20, { active: false })]);
+    expect(hit).toBe(true);
+    expect(out).toEqual({ x: 0, y: 0, z: 10 });
+    expect(result.enemyIndex).toBe(-1);
   });
 
   it('ignores the core when the origin is already inside it', () => {

@@ -1,4 +1,5 @@
 import type { SimConfig } from '../sim/config';
+import type { Enemy } from '../sim/enemies';
 import { MINE_BOB_AMPLITUDE, MINE_HIT_RADIUS_SCALE, mineCurrentRadius } from '../sim/mines';
 import type { Mine } from '../sim/mines';
 import type { Vec3 } from '../sim/vec3';
@@ -60,21 +61,44 @@ function rayMine(origin: Vec3, dir: Vec3, mine: Mine, config: SimConfig): number
   return t;
 }
 
-// Optional out-param: index of the mine hit, or -1 for an arena hit.
+// Ray vs hunter sphere at the hunter position with the exact
+// hunter.radius. Returns t, 0 if the origin is inside, or Infinity.
+function rayEnemy(origin: Vec3, dir: Vec3, enemy: Enemy): number {
+  const ocx = origin.x - enemy.position.x;
+  const ocy = origin.y - enemy.position.y;
+  const ocz = origin.z - enemy.position.z;
+  const r = enemy.radius;
+  const b = ocx * dir.x + ocy * dir.y + ocz * dir.z;
+  const c = ocx * ocx + ocy * ocy + ocz * ocz - r * r;
+  const disc = b * b - c;
+  if (disc < 0) return Infinity;
+  const root = Math.sqrt(disc);
+  let t = -b - root;
+  if (t <= EPS) {
+    if (c < 0) return 0; // origin inside the sphere
+    return Infinity;
+  }
+  return t;
+}
+
+// Optional out-param: index of the mine / hunter hit, or -1 for an
+// arena hit. Only the nearest hit is reported.
 export interface AimResult {
   mineIndex: number;
+  enemyIndex: number;
 }
 
 // First hit of the ray (origin + dir * t, dir unit) against the outer
-// arena wall, the inner core, and active mines. Writes the hit point
-// into `out` and returns true; returns false if nothing is hit (the
-// outer wall always hits for an origin inside the arena). When
-// `result` is given, it reports the hit mine index (-1 for arena).
-// No allocations.
+// arena wall, the inner core, active mines, and active hunters.
+// Writes the hit point into `out` and returns true; returns false if
+// nothing is hit (the outer wall always hits for an origin inside the
+// arena). When `result` is given, it reports the hit mine / hunter
+// index (-1 for arena / no hit of that kind). No allocations.
 export function raycastAim(
   origin: Vec3,
   dir: Vec3,
   mines: readonly Mine[],
+  enemies: readonly Enemy[],
   config: SimConfig,
   out: Vec3,
   result?: AimResult,
@@ -82,6 +106,7 @@ export function raycastAim(
   const arena = config.arena;
   let best = Infinity;
   let bestMine = -1;
+  let bestEnemy = -1;
 
   const outerT = rayBox(origin, dir, arena.outerHalf, false);
   if (outerT > EPS && outerT < best) best = outerT;
@@ -96,10 +121,25 @@ export function raycastAim(
     if (t < best) {
       best = t;
       bestMine = i;
+      bestEnemy = -1;
     }
   }
 
-  if (result) result.mineIndex = bestMine;
+  for (let i = 0; i < enemies.length; i++) {
+    const enemy = enemies[i];
+    if (!enemy || !enemy.active) continue;
+    const t = rayEnemy(origin, dir, enemy);
+    if (t < best) {
+      best = t;
+      bestEnemy = i;
+      bestMine = -1;
+    }
+  }
+
+  if (result) {
+    result.mineIndex = bestMine;
+    result.enemyIndex = bestEnemy;
+  }
   if (!Number.isFinite(best)) return false;
   out.x = origin.x + dir.x * best;
   out.y = origin.y + dir.y * best;

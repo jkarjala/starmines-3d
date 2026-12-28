@@ -123,6 +123,51 @@ every wave spawn, `seedWaveRng` reseeds `state.rng` from
 wave-advance, `debugAdvanceWave`), so wave N's layout is identical
 whether reached by playing from the beginning or via `#debug=N`.
 
+## Hunter enemies
+`src/sim/enemies.ts`: pooled active hunters (pool of 4, bolts pool of 16)
+spawned by `spawnHunters` immediately after `spawnWave` at every wave
+spawn site (`resetSim`, `stepSim` wave-advance, `debugAdvanceWave`),
+after `seedWaveRng`, so mine layout/RNG order is unaffected. Counts:
+Lancer 1 alone on waves 4–7; Skirmisher 1 alone on waves 8–11; one
+of each on waves 12–15; 2 of each from wave 16 (skirmishers first in
+pool order). Placement
+rejection-samples (200 attempts, deterministic corridor fallback)
+inside the outer box shrunk by radius+1, outside the core grown by
+radius+2, ≥15 u from spawn, clear of active mines, on the opposite
+side of the arena from the spawn point (`dot(pos, spawnPosition) < 0`)
+with the inner core blocking line-of-sight to the spawn point
+(`hasLineOfSight` false), so no hunter can charge or lock on at wave
+start; the fallback scans the corridor points for the first satisfying
+the same constraints. Spawn grace (`hunterSpawnGrace` 2.5 s) before
+either kind can attack.
+Skirmishers (radius 1.4, +300) steer at cruise 14 u/s toward a ring
+point at the mean orbit distance (22 u) from the ship, then charge
+when within `skirmisherFireRange` (45 u) with line of sight
+(`hasLineOfSight`: segment vs core AABB at exact `coreHalf`): freeze,
+turn toward the ship for `skirmisherChargeDuration` (0.35 s), and fire
+one bolt at the ship's position at fire instant (no lead). Lancers
+(radius 1.7, +400) drift at 6 u/s toward the ship, then lock (velocity
+zeroed, target frozen) for `lancerLockDuration` (1.0 s) and dash at
+48 u/s for `lancerDashDuration` (2.5 s) through bounces. Enemy bolts
+(60 u/s, 3.5 s life) move before hunters each tick, so a bolt fired
+this tick moves next tick. `updateEnemies` early-returns while
+`spawnHoldTimer > 0` (fanfare hold). Collisions: laser–hunter
+(point-vs-sphere, +score, `'hunter'` explosion), laser–bolt (both
+spent, no score), bolt–ship and ship–hunter (first hit per step,
+shared `damageShip` path, god mode deactivates the hunter/bolt only),
+hunter–mine (mine destroyed, hunter survives), bolt–mine (both
+spent). Aiming (`raycastAim`) tests hunters at exact `enemy.radius`
+and reports `AimResult.enemyIndex`; the HUD reticle turns red and the
+sightline highlights on a hunter hit. Rendered by
+`src/render/enemies.ts` (pooled spiky octahedra, orange skirmishers /
+magenta lancers, magenta bolts), positions/orientations interpolated
+between sim ticks from previous-tick snapshots in `main.ts`; hunter
+explosions burst 48 particles in `src/render/particles.ts`. Audio:
+hunter explosion params, enemy-bolt shot (`flags.enemyBoltFired`),
+and a hunter proximity alarm (`hunterAlarmParams`, nearest active
+hunter via `nearestEnemyCenter`) in `src/audio/soundMath.ts` /
+`src/audio/sound.ts`.
+
 ## Gold Carriers & pickup pods
 From wave 2, `spawnWave` marks 1–2 distinct activated mines as Gold
 Carriers (`isGoldCarrier`, radius `goldCarrierRadius` 1.9, +200 on a
@@ -193,8 +238,10 @@ per line is reused by every face and rebuilt only when that line's
 value changes; text/icons are offset +0.1 along the face normal. The DOM
 HUD is pause/game-over overlays, the controls hint, and the gimbal
 cursor reticle/nose dot (see Aiming below).
-Pooled ship/laser/mine meshes (mines: spiky wireframe icosahedra, slow
-tumble from `state.time`). Chase camera 7 u back / 3.2 u up,
+Pooled ship/laser/mine/enemy meshes (mines: spiky wireframe
+icosahedra, slow tumble from `state.time`; hunters: spiky wireframe
+octahedra in `src/render/enemies.ts`, interpolated between sim ticks
+like lasers). Chase camera 7 u back / 3.2 u up,
 smooth-damped `1 - exp(-8·dt)`, with a velocity lead of `v/8` on the
 desired position (cancelling the first-order follower's steady-state
 lag, so a wall bounce that flips velocity does not swing the camera
@@ -236,8 +283,8 @@ rates (4 frames at 240 Hz) and then jump them by a full tick of
 travel, strobing into apparent parallel copies while strafing.
 Collisions record one-shot explosion events (`state.explosions`, pool of
 8) consumed by `src/render/particles.ts`: a pooled additive burst of
-camera-facing spinning triangles (28 particles for a mine, 90 for a ship
-hit at the pre-respawn position), cooling from white through yellow and
+  camera-facing spinning triangles (28 particles for a mine, 48 for a
+  hunter, 90 for a ship hit at the pre-respawn position), cooling from white through yellow and
 orange to red as they shrink with life, damped by drag. Each event
 carries the exploding object's velocity at the hit (mine drift, or ship
 velocity before it is zeroed), which is added to every particle's
@@ -304,6 +351,12 @@ no-op. `M` toggles mute via the master gain.
   around the inner core) instead of integrating player input, and
   suppresses new laser spawns via `updateLasers`' `suppressFire`
   flag.
+- Hunter alarm (continuous, `sync()`, pointer-locked only): sine with
+  a vibrato LFO when the nearest active hunter is within 16 u
+  (`hunterAlarmParams`, same range/full-distance ramp as the siren but
+  lower: 380 → 700 Hz, gain 0.12), panned toward that hunter. Enemy
+  bolts play a short pitch-dropping sawtooth (`enemyBoltParams`) from
+  `flags.enemyBoltFired`, panned from the firing hunter.
 - Mine-growing voice (continuous, `sync()`): triangle oscillator
   whose frequency (180 → 520 Hz) and gain (0 → 0.12) follow the
   most-grown active mine's `spawnAge / mineGrowDuration`

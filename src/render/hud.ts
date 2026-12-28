@@ -107,7 +107,7 @@ export function createHud(config: SimConfig): Hud {
       const maxOffset = Math.min(window.innerWidth, window.innerHeight) * RETICLE_MAX_FRACTION;
       reticle.style.left = `${window.innerWidth / 2 + input.aimX * maxOffset}px`;
       reticle.style.top = `${window.innerHeight / 2 - input.aimY * maxOffset}px`;
-      reticle.classList.toggle('hit', input.aimHitMine);
+      reticle.classList.toggle('hit', input.aimHitMine || input.aimHitEnemy);
     },
   };
 }

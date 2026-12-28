@@ -6,6 +6,8 @@ import { TouchInput } from './input/touchInput';
 import { createArenaRenderer } from './render/arena';
 import { createChaseCamera } from './render/camera';
 import { createCoreHud } from './render/coreHud';
+import { createEnemyRenderer } from './render/enemies';
+import type { EnemyBoltPrevPose, EnemyPrevPose } from './render/enemies';
 import { createHud, reticleToNdc } from './render/hud';
 import { createLaserRenderer } from './render/lasers';
 import { createMineRenderer } from './render/mines';
@@ -39,6 +41,7 @@ const coreHud = createCoreHud(scene);
 const shipRenderer = createShipRenderer(scene);
 const laserRenderer = createLaserRenderer(scene, config.laserPoolSize);
 const mineRenderer = createMineRenderer(scene, config);
+const enemyRenderer = createEnemyRenderer(scene, config);
 const pickupRenderer = createPickupRenderer(scene, config);
 const chaseCamera = createChaseCamera(camera, config.arena);
 const hud = createHud(config);
@@ -198,6 +201,40 @@ function snapshotLasers(): void {
     prevLaserActive[i] = laser.active;
   }
 }
+const prevEnemyPositions: THREE.Vector3[] = [];
+const prevEnemyActive: boolean[] = [];
+const prevEnemyQuats: THREE.Quaternion[] = [];
+for (let i = 0; i < config.enemyPoolSize; i++) {
+  prevEnemyPositions.push(new THREE.Vector3());
+  prevEnemyActive.push(false);
+  prevEnemyQuats.push(new THREE.Quaternion());
+}
+const prevEnemyBoltPositions: THREE.Vector3[] = [];
+const prevEnemyBoltActive: boolean[] = [];
+for (let i = 0; i < config.enemyBoltPoolSize; i++) {
+  prevEnemyBoltPositions.push(new THREE.Vector3());
+  prevEnemyBoltActive.push(false);
+}
+const prevEnemies: EnemyPrevPose = { positions: prevEnemyPositions, active: prevEnemyActive, quats: prevEnemyQuats };
+const prevEnemyBolts: EnemyBoltPrevPose = { positions: prevEnemyBoltPositions, active: prevEnemyBoltActive };
+function snapshotEnemies(): void {
+  for (let i = 0; i < state.enemies.length; i++) {
+    const enemy = state.enemies[i];
+    const prev = prevEnemyPositions[i];
+    const prevQuat = prevEnemyQuats[i];
+    if (!enemy || !prev || !prevQuat) continue;
+    prev.set(enemy.position.x, enemy.position.y, enemy.position.z);
+    prevQuat.set(enemy.orientation.x, enemy.orientation.y, enemy.orientation.z, enemy.orientation.w);
+    prevEnemyActive[i] = enemy.active;
+  }
+  for (let i = 0; i < state.enemyBolts.length; i++) {
+    const bolt = state.enemyBolts[i];
+    const prev = prevEnemyBoltPositions[i];
+    if (!bolt || !prev) continue;
+    prev.set(bolt.position.x, bolt.position.y, bolt.position.z);
+    prevEnemyBoltActive[i] = bolt.active;
+  }
+}
 const targetPos = new THREE.Vector3();
 const targetQuat = new THREE.Quaternion();
 const renderPos = new THREE.Vector3().copy(prevPos);
@@ -227,7 +264,7 @@ const aimShipQuat = new THREE.Quaternion();
 const aimOrigin: Vec3 = { x: 0, y: 0, z: 0 };
 const aimDirPlain: Vec3 = { x: 0, y: 0, z: 0 };
 const aimHit: Vec3 = { x: 0, y: 0, z: 0 };
-const aimResult: AimResult = { mineIndex: -1 };
+const aimResult: AimResult = { mineIndex: -1, enemyIndex: -1 };
 const aimNdcPoint = { x: 0, y: 0 };
 
 function updateAim(position: THREE.Vector3, orientation: THREE.Quaternion): void {
@@ -244,6 +281,8 @@ function updateAim(position: THREE.Vector3, orientation: THREE.Quaternion): void
     input.aimTargetPoint.z = noseZ + aimForward.z * MAX_LASER_RANGE;
     input.aimHitMine = false;
     input.aimHitMineIndex = -1;
+    input.aimHitEnemy = false;
+    input.aimHitEnemyIndex = -1;
     input.aimDir.x = aimForward.x;
     input.aimDir.y = aimForward.y;
     input.aimDir.z = aimForward.z;
@@ -273,7 +312,7 @@ function updateAim(position: THREE.Vector3, orientation: THREE.Quaternion): void
   aimDirPlain.y = aimRayDir.y;
   aimDirPlain.z = aimRayDir.z;
 
-  if (raycastAim(aimOrigin, aimDirPlain, state.mines, config, aimHit, aimResult)) {
+  if (raycastAim(aimOrigin, aimDirPlain, state.mines, state.enemies, config, aimHit, aimResult)) {
     const dx = aimHit.x - aimOrigin.x;
     const dy = aimHit.y - aimOrigin.y;
     const dz = aimHit.z - aimOrigin.z;
@@ -286,12 +325,16 @@ function updateAim(position: THREE.Vector3, orientation: THREE.Quaternion): void
     }
     input.aimHitMine = aimResult.mineIndex >= 0;
     input.aimHitMineIndex = aimResult.mineIndex;
+    input.aimHitEnemy = aimResult.enemyIndex >= 0;
+    input.aimHitEnemyIndex = aimResult.enemyIndex;
   } else {
     aimHit.x = aimOrigin.x + aimDirPlain.x * MAX_LASER_RANGE;
     aimHit.y = aimOrigin.y + aimDirPlain.y * MAX_LASER_RANGE;
     aimHit.z = aimOrigin.z + aimDirPlain.z * MAX_LASER_RANGE;
     input.aimHitMine = false;
     input.aimHitMineIndex = -1;
+    input.aimHitEnemy = false;
+    input.aimHitEnemyIndex = -1;
   }
   input.aimTargetPoint.x = aimHit.x;
   input.aimTargetPoint.y = aimHit.y;
@@ -336,6 +379,7 @@ function frame(now: number): void {
       prevPos.set(state.ship.position.x, state.ship.position.y, state.ship.position.z);
       prevQuat.set(state.ship.orientation.x, state.ship.orientation.y, state.ship.orientation.z, state.ship.orientation.w);
       snapshotLasers();
+      snapshotEnemies();
       // Refresh aim from the current (pre-step) pose on every step so
       // multi-step frames never fire using a stale aim vector.
       aimShipPos.set(state.ship.position.x, state.ship.position.y, state.ship.position.z);
@@ -361,6 +405,7 @@ function frame(now: number): void {
     renderPos.lerpVectors(prevPos, targetPos, alpha);
     renderQuat.slerpQuaternions(prevQuat, targetQuat, alpha);
     laserRenderer.sync(state, prevLaserPositions, prevLaserActive, alpha);
+    enemyRenderer.sync(state, prevEnemies, prevEnemyBolts, alpha);
   } else {
     accumulator = 0;
     prevPos.set(state.ship.position.x, state.ship.position.y, state.ship.position.z);
@@ -368,7 +413,9 @@ function frame(now: number): void {
     renderPos.copy(prevPos);
     renderQuat.copy(prevQuat);
     snapshotLasers();
+    snapshotEnemies();
     laserRenderer.sync(state, prevLaserPositions, prevLaserActive, 0);
+    enemyRenderer.sync(state, prevEnemies, prevEnemyBolts, 0);
   }
 
   sound.sync(state, input);
