@@ -160,7 +160,10 @@ zeroed, target frozen) for `lancerLockDuration` (1.0 s) and dash at
 (60 u/s, 3.5 s life) move before hunters each tick, so a bolt fired
 this tick moves next tick. `updateEnemies` early-returns while
 `spawnHoldTimer > 0` (fanfare hold). Collisions: laser–hunter
-(point-vs-sphere, +score, `'hunter'` explosion), laser–bolt (both
+(point-vs-sphere at the current radius, two hits to kill: first hit
+sets `coreDestroyed`, records a `'hunter'` explosion with no score and
+the hunter stays active and fighting; second hit deactivates it and
+awards +score), laser–bolt (both
 spent, no score), bolt–ship and ship–hunter (first hit per step,
 shared `damageShip` path, god mode deactivates the hunter/bolt only),
 hunter–mine (mine destroyed, hunter survives), bolt–mine (both
@@ -169,7 +172,9 @@ radius (`enemyCurrentRadius`) and reports `AimResult.enemyIndex`; the HUD reticl
 sightline highlights on a hunter hit. Rendered by
 `src/render/enemies.ts` (pooled wireframes, orange skirmishers as
 discs with a front dome and 12 rim spikes, magenta lancers as
-half-radius spheres with 8 cube-corner spikes, magenta bolts),
+half-radius spheres with 8 cube-corner spikes, magenta bolts; the
+core meshes — lancer hull/wireframe, skirmisher dome/dome wireframe —
+are hidden once `coreDestroyed`, leaving rim and spikes visible),
 positions/orientations interpolated
 between sim ticks from previous-tick snapshots in `main.ts`; hunter
 explosions burst 48 particles in `src/render/particles.ts`. Audio:

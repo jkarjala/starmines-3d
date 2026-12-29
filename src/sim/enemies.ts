@@ -24,6 +24,7 @@ export interface Enemy {
   radius: number; // full size: config.skirmisherRadius / config.lancerRadius
   spawnAge: number; // seconds since spawnHunters; Infinity = fully grown (never spawned / manually placed)
   score: number;
+  coreDestroyed: boolean; // first laser hit destroyed the inner core; second hit kills
 }
 
 export interface EnemyBolt {
@@ -49,6 +50,7 @@ export function createEnemies(poolSize: number): Enemy[] {
       radius: 0,
       spawnAge: Number.POSITIVE_INFINITY,
       score: 0,
+      coreDestroyed: false,
     });
   }
   return enemies;
@@ -257,6 +259,7 @@ export function spawnHunters(state: SimState, config: SimConfig): void {
     enemy.radius = radius;
     enemy.spawnAge = 0;
     enemy.score = kind === 'skirmisher' ? config.skirmisherScore : config.lancerScore;
+    enemy.coreDestroyed = false;
     enemy.timer = 0;
     enemy.cooldownTimer = config.hunterSpawnGrace;
     enemy.lockedTarget.x = 0;
@@ -671,7 +674,9 @@ export function checkEnemyBoltMineCollisions(state: SimState, config: SimConfig)
   }
 }
 
-// Player laser (point) vs hunter sphere: both deactivate, score, and
+// Player laser (point) vs hunter sphere: two hits to kill. First hit
+// consumes the laser, destroys the core (explosion, no score) and the
+// hunter stays active; second hit deactivates it, scores, and records
 // a 'hunter' explosion at the hunter position with its velocity.
 export function checkLaserHunterCollisions(state: SimState, config: SimConfig): void {
   for (let li = 0; li < state.lasers.length; li++) {
@@ -687,9 +692,14 @@ export function checkLaserHunterCollisions(state: SimState, config: SimConfig): 
       if (dx * dx + dy * dy + dz * dz < currentRadius * currentRadius) {
         laser.active = false;
         laser.life = 0;
-        enemy.active = false;
-        recordExplosion(state, 'hunter', enemy.position.x, enemy.position.y, enemy.position.z, enemy.velocity);
-        state.score += enemy.score;
+        if (!enemy.coreDestroyed) {
+          enemy.coreDestroyed = true;
+          recordExplosion(state, 'hunter', enemy.position.x, enemy.position.y, enemy.position.z, enemy.velocity);
+        } else {
+          enemy.active = false;
+          recordExplosion(state, 'hunter', enemy.position.x, enemy.position.y, enemy.position.z, enemy.velocity);
+          state.score += enemy.score;
+        }
         break; // laser spent
       }
     }

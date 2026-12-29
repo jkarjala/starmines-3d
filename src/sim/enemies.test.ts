@@ -42,6 +42,7 @@ function placeEnemy(state: SimState, index: number, kind: Enemy['kind'], x: numb
   enemy.radius = kind === 'skirmisher' ? DEFAULT_CONFIG.skirmisherRadius : DEFAULT_CONFIG.lancerRadius;
   enemy.spawnAge = Number.POSITIVE_INFINITY; // fully grown: pool slots may retain 0 from a prior spawnHunters
   enemy.score = kind === 'skirmisher' ? DEFAULT_CONFIG.skirmisherScore : DEFAULT_CONFIG.lancerScore;
+  enemy.coreDestroyed = false;
   return enemy;
 }
 
@@ -103,6 +104,22 @@ describe('spawnHunters', () => {
     spawnHunters(state, DEFAULT_CONFIG);
     expect(activeEnemies(state)).toHaveLength(0);
     expect(state.enemyBolts.every((b) => !b.active && b.life === 0)).toBe(true);
+  });
+
+  it('resets coreDestroyed on respawn', () => {
+    const state = freshState(4);
+    spawnHunters(state, DEFAULT_CONFIG);
+    const enemy = activeEnemies(state)[0]!;
+    const laser = state.lasers[0]!;
+    laser.active = true;
+    laser.position = { ...enemy.position };
+    checkLaserHunterCollisions(state, DEFAULT_CONFIG);
+    expect(enemy.coreDestroyed).toBe(true);
+    expect(enemy.active).toBe(true);
+    spawnHunters(state, DEFAULT_CONFIG);
+    for (const respawned of activeEnemies(state)) {
+      expect(respawned.coreDestroyed).toBe(false);
+    }
   });
 
   it('is deterministic for a given wave seed', () => {
@@ -332,7 +349,7 @@ describe('updateEnemies', () => {
 });
 
 describe('hunter collisions', () => {
-  it('laser kills a hunter, scores, and records a hunter explosion', () => {
+  it('first laser hit destroys a skirmisher core without scoring; second hit kills and scores', () => {
     const state = freshState(4);
     const enemy = placeEnemy(state, 0, 'skirmisher', 0, 0, 20);
     const laser = state.lasers[0]!;
@@ -340,9 +357,66 @@ describe('hunter collisions', () => {
     laser.position = { x: 0, y: 0, z: 20 };
     checkLaserHunterCollisions(state, DEFAULT_CONFIG);
     expect(laser.active).toBe(false);
+    expect(enemy.active).toBe(true);
+    expect(enemy.coreDestroyed).toBe(true);
+    expect(state.score).toBe(0);
+    expect(state.explosions.filter((e) => e.active && e.kind === 'hunter')).toHaveLength(1);
+
+    const secondLaser = state.lasers[1]!;
+    secondLaser.active = true;
+    secondLaser.position = { x: 0, y: 0, z: 20 };
+    checkLaserHunterCollisions(state, DEFAULT_CONFIG);
+    expect(secondLaser.active).toBe(false);
     expect(enemy.active).toBe(false);
     expect(state.score).toBe(DEFAULT_CONFIG.skirmisherScore);
-    expect(state.explosions.some((e) => e.active && e.kind === 'hunter')).toBe(true);
+    expect(state.explosions.filter((e) => e.active && e.kind === 'hunter')).toHaveLength(2);
+  });
+
+  it('first laser hit destroys a lancer core without scoring; second hit kills and scores', () => {
+    const state = freshState(4);
+    const enemy = placeEnemy(state, 0, 'lancer', 0, 0, 20);
+    const laser = state.lasers[0]!;
+    laser.active = true;
+    laser.position = { x: 0, y: 0, z: 20 };
+    checkLaserHunterCollisions(state, DEFAULT_CONFIG);
+    expect(laser.active).toBe(false);
+    expect(enemy.active).toBe(true);
+    expect(enemy.coreDestroyed).toBe(true);
+    expect(state.score).toBe(0);
+    expect(state.explosions.filter((e) => e.active && e.kind === 'hunter')).toHaveLength(1);
+
+    const secondLaser = state.lasers[1]!;
+    secondLaser.active = true;
+    secondLaser.position = { x: 0, y: 0, z: 20 };
+    checkLaserHunterCollisions(state, DEFAULT_CONFIG);
+    expect(secondLaser.active).toBe(false);
+    expect(enemy.active).toBe(false);
+    expect(state.score).toBe(DEFAULT_CONFIG.lancerScore);
+    expect(state.explosions.filter((e) => e.active && e.kind === 'hunter')).toHaveLength(2);
+  });
+
+  it('first hit while growing destroys the core and leaves the hunter active', () => {
+    const state = freshState(4);
+    const enemy = placeEnemy(state, 0, 'skirmisher', 0, 0, 20);
+    enemy.spawnAge = 0; // current radius 0.1
+    const laser = state.lasers[0]!;
+    laser.active = true;
+    laser.position = { x: 0, y: 0, z: 20 };
+    checkLaserHunterCollisions(state, DEFAULT_CONFIG);
+    expect(laser.active).toBe(false);
+    expect(enemy.active).toBe(true);
+    expect(enemy.coreDestroyed).toBe(true);
+    expect(state.score).toBe(0);
+  });
+
+  it('damaged hunter still damages and deactivates on ship contact', () => {
+    const state = freshState(4);
+    const enemy = placeEnemy(state, 0, 'skirmisher', state.ship.position.x, state.ship.position.y, state.ship.position.z);
+    enemy.coreDestroyed = true;
+    checkShipHunterCollisions(state, DEFAULT_CONFIG);
+    expect(enemy.active).toBe(false);
+    expect(state.hull).toBe(DEFAULT_CONFIG.startHull - 1);
+    expect(state.dying).toBe(true);
   });
 
   it('laser misses a growing hunter inside the full radius but outside the current radius', () => {

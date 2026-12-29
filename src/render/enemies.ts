@@ -98,7 +98,12 @@ export function createEnemyRenderer(scene: THREE.Scene, config: SimConfig): Enem
     }
   }
 
-  function buildBallGroups(color: number, radius: number): THREE.Group[] {
+  interface HunterGroup {
+    group: THREE.Group;
+    coreMeshes: THREE.Object3D[];
+  }
+
+  function buildBallGroups(color: number, radius: number): HunterGroup[] {
     const hullMaterial = makeHullMaterial();
     const wireframeMaterial = makeWireframeMaterial(color);
     const spikeMaterial = makeSpikeMaterial(color);
@@ -111,7 +116,7 @@ export function createEnemyRenderer(scene: THREE.Scene, config: SimConfig): Enem
       }
     }
     const spikeQuats = spikeQuatsFor(dirs);
-    const groups: THREE.Group[] = [];
+    const groups: HunterGroup[] = [];
     for (let i = 0; i < config.enemyPoolSize; i++) {
       const group = new THREE.Group();
       const hull = new THREE.Mesh(hullGeometry, hullMaterial);
@@ -124,12 +129,12 @@ export function createEnemyRenderer(scene: THREE.Scene, config: SimConfig): Enem
       addSpikes(group, spikeGeometry, spikeMaterial, spikeQuats);
       group.visible = false;
       scene.add(group);
-      groups.push(group);
+      groups.push({ group, coreMeshes: [hull, wireframe] });
     }
     return groups;
   }
 
-  function buildDiscGroups(color: number, radius: number): THREE.Group[] {
+  function buildDiscGroups(color: number, radius: number): HunterGroup[] {
     const hullMaterial = makeHullMaterial();
     const edgeMaterial = makeEdgeMaterial(color);
     const wireframeMaterial = makeWireframeMaterial(color);
@@ -151,7 +156,7 @@ export function createEnemyRenderer(scene: THREE.Scene, config: SimConfig): Enem
       rimDirs.push([Math.cos(angle), Math.sin(angle), 0]);
     }
     const spikeQuats = spikeQuatsFor(rimDirs);
-    const groups: THREE.Group[] = [];
+    const groups: HunterGroup[] = [];
     for (let i = 0; i < config.enemyPoolSize; i++) {
       const group = new THREE.Group();
       const disc = new THREE.Mesh(discGeometry, hullMaterial);
@@ -171,7 +176,7 @@ export function createEnemyRenderer(scene: THREE.Scene, config: SimConfig): Enem
       addSpikes(group, spikeGeometry, spikeMaterial, spikeQuats);
       group.visible = false;
       scene.add(group);
-      groups.push(group);
+      groups.push({ group, coreMeshes: [dome, domeWireframe] });
     }
     return groups;
   }
@@ -200,13 +205,13 @@ export function createEnemyRenderer(scene: THREE.Scene, config: SimConfig): Enem
     sync(state: SimState, prevEnemies: EnemyPrevPose, prevBolts: EnemyBoltPrevPose, alpha: number): void {
       const t = alpha < 0 ? 0 : alpha > 1 ? 1 : alpha;
       for (let i = 0; i < skirmisherGroups.length; i++) {
-        const skirmisherGroup = skirmisherGroups[i];
-        const lancerGroup = lancerGroups[i];
+        const skirmisherEntry = skirmisherGroups[i];
+        const lancerEntry = lancerGroups[i];
         const enemy = state.enemies[i];
-        if (!skirmisherGroup || !lancerGroup || !enemy) continue;
+        if (!skirmisherEntry || !lancerEntry || !enemy) continue;
         const isSkirmisher = enemy.kind === 'skirmisher';
-        skirmisherGroup.visible = enemy.active && isSkirmisher;
-        lancerGroup.visible = enemy.active && !isSkirmisher;
+        skirmisherEntry.group.visible = enemy.active && isSkirmisher;
+        lancerEntry.group.visible = enemy.active && !isSkirmisher;
         if (!enemy.active) continue;
         const prev = prevEnemies.positions[i];
         const prevActive = prevEnemies.active[i] ?? false;
@@ -223,12 +228,16 @@ export function createEnemyRenderer(scene: THREE.Scene, config: SimConfig): Enem
         } else {
           scratchQuat.copy(scratchCurrentQuat);
         }
-        const group = isSkirmisher ? skirmisherGroup : lancerGroup;
+        const entry = isSkirmisher ? skirmisherEntry : lancerEntry;
+        const group = entry.group;
         group.position.copy(scratchPos);
         group.quaternion.copy(scratchQuat);
         const kindRadius = isSkirmisher ? config.skirmisherRadius : config.lancerRadius;
         const scale = kindRadius > 0 ? enemyCurrentRadius(enemy, config) / kindRadius : 1;
         group.scale.set(scale, scale, scale);
+        for (const coreMesh of entry.coreMeshes) {
+          coreMesh.visible = !enemy.coreDestroyed;
+        }
       }
       for (let i = 0; i < boltMeshes.length; i++) {
         const mesh = boltMeshes[i];
