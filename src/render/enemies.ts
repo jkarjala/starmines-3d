@@ -29,50 +29,99 @@ const SKIRMISHER_COLOR = 0xff8800;
 const LANCER_COLOR = 0xff00ff;
 const BOLT_COLOR = 0xff44ff;
 
-// Pooled hunter wireframes: a faint dark octahedron hull plus neon
-// edges and spike cones on the six axis directions, built at each
-// kind's radius. Skirmishers (orange) and lancers (magenta) use
-// parallel group arrays toggled per enemy, mirroring the mine
-// renderer's normal/gold split. Enemy bolts are pooled neon boxes
-// oriented along their velocity. Positions and orientations are
-// interpolated between sim ticks by `alpha` (accumulator / dt,
-// clamped to [0, 1]); a slot inactive in the previous tick renders
-// at its current pose.
+// Pooled hunter wireframes, built at each kind's radius (groups are
+// scaled by enemyCurrentRadius / kindRadius in sync, so spawn growth
+// scales the whole model). Skirmishers (orange, the bolt-firing
+// kind) use the L3 test-page shape: a thin disc in the XY plane
+// (axis along forward -Z) with neon edges, a uniform-radius sphere
+// dome on the front (-Z) face, and 12 rim spikes radial in the XY
+// plane. Lancers (magenta, the dashing kind) use the S5 test-page
+// shape: a sphere at half the kind radius with a neon wireframe
+// overlay and spike cones on the 8 cube-corner directions. The two
+// kinds use parallel group arrays toggled per enemy, mirroring the
+// mine renderer's normal/gold split. Enemy bolts are
+// pooled neon boxes oriented along their velocity. Positions and
+// orientations are interpolated between sim ticks by `alpha`
+// (accumulator / dt, clamped to [0, 1]); a slot inactive in the
+// previous tick renders at its current pose.
 export function createEnemyRenderer(scene: THREE.Scene, config: SimConfig): EnemyRenderer {
-  function buildKindGroups(color: number, radius: number): THREE.Group[] {
-    const hullMaterial = new THREE.MeshBasicMaterial({
+  function makeHullMaterial(): THREE.MeshBasicMaterial {
+    return new THREE.MeshBasicMaterial({
       color: 0x1a051a,
       transparent: true,
       opacity: 0.55,
       side: THREE.DoubleSide,
       depthWrite: false,
     });
-    const edgeMaterial = new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.95 });
-    const spikeMaterial = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.9 });
-    const hullGeometry = new THREE.OctahedronGeometry(radius, 0);
-    const edgeGeometry = new THREE.EdgesGeometry(hullGeometry, 1);
-    const spikeGeometry = new THREE.ConeGeometry(radius * 0.18, radius * 0.7, 6);
-    spikeGeometry.translate(0, radius * 0.7 * 0.5 + radius * 0.55, 0);
+  }
+
+  function makeEdgeMaterial(color: number): THREE.LineBasicMaterial {
+    return new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.95 });
+  }
+
+  function makeSpikeMaterial(color: number): THREE.MeshBasicMaterial {
+    return new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.9 });
+  }
+
+  function makeWireframeMaterial(color: number): THREE.MeshBasicMaterial {
+    return new THREE.MeshBasicMaterial({
+      color, wireframe: true, transparent: true, opacity: 0.9, depthWrite: false,
+    });
+  }
+
+  // Spike cone translated so its base sits slightly inside the hull
+  // surface (same recipe as src/render/mines.ts).
+  function makeSpikeGeometry(radius: number): THREE.ConeGeometry {
+    const geometry = new THREE.ConeGeometry(radius * 0.18, radius * 0.7, 6);
+    geometry.translate(0, radius * 0.7 * 0.5 + radius * 0.55, 0);
+    return geometry;
+  }
+
+  function spikeQuatsFor(dirs: readonly (readonly [number, number, number])[]): THREE.Quaternion[] {
     const up = new THREE.Vector3(0, 1, 0);
-    const dirs: readonly (readonly [number, number, number])[] = [
-      [1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1],
-    ];
-    const spikeQuats = dirs.map((d) => new THREE.Quaternion().setFromUnitVectors(up, new THREE.Vector3(d[0], d[1], d[2])));
+    return dirs.map((d) => new THREE.Quaternion().setFromUnitVectors(
+      up, new THREE.Vector3(d[0], d[1], d[2]).normalize(),
+    ));
+  }
+
+  function addSpikes(
+    group: THREE.Group,
+    spikeGeometry: THREE.ConeGeometry,
+    spikeMaterial: THREE.MeshBasicMaterial,
+    spikeQuats: readonly THREE.Quaternion[],
+  ): void {
+    for (const quat of spikeQuats) {
+      const spike = new THREE.Mesh(spikeGeometry, spikeMaterial);
+      spike.quaternion.copy(quat);
+      spike.renderOrder = 1;
+      group.add(spike);
+    }
+  }
+
+  function buildBallGroups(color: number, radius: number): THREE.Group[] {
+    const hullMaterial = makeHullMaterial();
+    const wireframeMaterial = makeWireframeMaterial(color);
+    const spikeMaterial = makeSpikeMaterial(color);
+    const hullGeometry = new THREE.SphereGeometry(radius * 0.5, 24, 18);
+    const spikeGeometry = makeSpikeGeometry(radius);
+    const dirs: (readonly [number, number, number])[] = [];
+    for (const sx of [-1, 1]) {
+      for (const sy of [-1, 1]) {
+        for (const sz of [-1, 1]) dirs.push([sx, sy, sz]);
+      }
+    }
+    const spikeQuats = spikeQuatsFor(dirs);
     const groups: THREE.Group[] = [];
     for (let i = 0; i < config.enemyPoolSize; i++) {
       const group = new THREE.Group();
       const hull = new THREE.Mesh(hullGeometry, hullMaterial);
       hull.renderOrder = 0;
       group.add(hull);
-      const edges = new THREE.LineSegments(edgeGeometry, edgeMaterial);
-      edges.renderOrder = 1;
-      group.add(edges);
-      for (const quat of spikeQuats) {
-        const spike = new THREE.Mesh(spikeGeometry, spikeMaterial);
-        spike.quaternion.copy(quat);
-        spike.renderOrder = 1;
-        group.add(spike);
-      }
+      // EdgesGeometry yields almost no edges on a smooth sphere.
+      const wireframe = new THREE.Mesh(hullGeometry, wireframeMaterial);
+      wireframe.renderOrder = 1;
+      group.add(wireframe);
+      addSpikes(group, spikeGeometry, spikeMaterial, spikeQuats);
       group.visible = false;
       scene.add(group);
       groups.push(group);
@@ -80,8 +129,55 @@ export function createEnemyRenderer(scene: THREE.Scene, config: SimConfig): Enem
     return groups;
   }
 
-  const skirmisherGroups = buildKindGroups(SKIRMISHER_COLOR, config.skirmisherRadius);
-  const lancerGroups = buildKindGroups(LANCER_COLOR, config.lancerRadius);
+  function buildDiscGroups(color: number, radius: number): THREE.Group[] {
+    const hullMaterial = makeHullMaterial();
+    const edgeMaterial = makeEdgeMaterial(color);
+    const wireframeMaterial = makeWireframeMaterial(color);
+    const spikeMaterial = makeSpikeMaterial(color);
+    // Disc/dome proportions from the L3 test-page shape (thickness 0.3,
+    // dome radius 0.8 at radius 1.7), scaled to the kind's radius.
+    const discThickness = (radius * 0.3) / 1.7;
+    const domeRadius = (radius * 0.8) / 1.7;
+    // CylinderGeometry's axis is Y; rotate X by 90 deg to put it along
+    // Z, so the disc lies in the XY plane with forward -Z.
+    const discGeometry = new THREE.CylinderGeometry(radius, radius, discThickness, 32);
+    discGeometry.rotateX(Math.PI / 2);
+    const discEdgeGeometry = new THREE.EdgesGeometry(discGeometry, 1);
+    const domeGeometry = new THREE.SphereGeometry(domeRadius, 24, 18);
+    const spikeGeometry = makeSpikeGeometry(radius);
+    const rimDirs: (readonly [number, number, number])[] = [];
+    for (let i = 0; i < 12; i++) {
+      const angle = (i / 12) * Math.PI * 2;
+      rimDirs.push([Math.cos(angle), Math.sin(angle), 0]);
+    }
+    const spikeQuats = spikeQuatsFor(rimDirs);
+    const groups: THREE.Group[] = [];
+    for (let i = 0; i < config.enemyPoolSize; i++) {
+      const group = new THREE.Group();
+      const disc = new THREE.Mesh(discGeometry, hullMaterial);
+      disc.renderOrder = 0;
+      group.add(disc);
+      const edges = new THREE.LineSegments(discEdgeGeometry, edgeMaterial);
+      edges.renderOrder = 1;
+      group.add(edges);
+      const dome = new THREE.Mesh(domeGeometry, hullMaterial);
+      dome.position.z = -discThickness / 2;
+      dome.renderOrder = 0;
+      group.add(dome);
+      const domeWireframe = new THREE.Mesh(domeGeometry, wireframeMaterial);
+      domeWireframe.position.z = -discThickness / 2;
+      domeWireframe.renderOrder = 1;
+      group.add(domeWireframe);
+      addSpikes(group, spikeGeometry, spikeMaterial, spikeQuats);
+      group.visible = false;
+      scene.add(group);
+      groups.push(group);
+    }
+    return groups;
+  }
+
+  const skirmisherGroups = buildDiscGroups(SKIRMISHER_COLOR, config.skirmisherRadius);
+  const lancerGroups = buildBallGroups(LANCER_COLOR, config.lancerRadius);
 
   const boltGeometry = new THREE.BoxGeometry(0.14, 0.14, 1.2);
   const boltMaterial = new THREE.MeshBasicMaterial({ color: BOLT_COLOR });

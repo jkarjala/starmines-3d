@@ -167,8 +167,10 @@ hunter–mine (mine destroyed, hunter survives), bolt–mine (both
 spent). Aiming (`raycastAim`) tests hunters at their current growing
 radius (`enemyCurrentRadius`) and reports `AimResult.enemyIndex`; the HUD reticle turns red and the
 sightline highlights on a hunter hit. Rendered by
-`src/render/enemies.ts` (pooled spiky octahedra, orange skirmishers /
-magenta lancers, magenta bolts), positions/orientations interpolated
+`src/render/enemies.ts` (pooled wireframes, orange skirmishers as
+discs with a front dome and 12 rim spikes, magenta lancers as
+half-radius spheres with 8 cube-corner spikes, magenta bolts),
+positions/orientations interpolated
 between sim ticks from previous-tick snapshots in `main.ts`; hunter
 explosions burst 48 particles in `src/render/particles.ts`. Audio:
 hunter explosion params, enemy-bolt shot (`flags.enemyBoltFired`),
@@ -248,7 +250,7 @@ HUD is pause/game-over overlays, the controls hint, and the gimbal
 cursor reticle/nose dot (see Aiming below).
 Pooled ship/laser/mine/enemy meshes (mines: spiky wireframe
 icosahedra, slow tumble from `state.time`; hunters: spiky wireframe
-octahedra in `src/render/enemies.ts`, interpolated between sim ticks
+spheres/discs in `src/render/enemies.ts`, interpolated between sim ticks
 like lasers). Chase camera 7 u back / 3.2 u up,
 smooth-damped `1 - exp(-8·dt)`, with a velocity lead of `v/8` on the
 desired position (cancelling the first-order follower's steady-state

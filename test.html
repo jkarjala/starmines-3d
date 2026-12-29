@@ -1,0 +1,393 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hunter Geometry Test</title>
+<link rel="icon" href="data:,">
+<style>
+  html, body {
+    margin: 0;
+    height: 100%;
+    overflow: hidden;
+    background: #050510;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  canvas { display: block; }
+  #labels {
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    overflow: hidden;
+  }
+  .label {
+    position: absolute;
+    left: 0;
+    top: 0;
+    padding: 2px 8px;
+    font-size: 16px;
+    font-weight: bold;
+    letter-spacing: 0.08em;
+    color: #fff;
+    background: rgba(5, 5, 16, 0.75);
+    border: 1px solid currentColor;
+    border-radius: 4px;
+    white-space: nowrap;
+    will-change: transform;
+  }
+  .label.skirmisher { color: #ff8800; }
+  .label.lancer { color: #ff00ff; }
+  #hint {
+    position: fixed;
+    left: 12px;
+    top: 10px;
+    pointer-events: none;
+    color: #8a8ab0;
+    font-size: 13px;
+    line-height: 1.5;
+  }
+  #hint strong { color: #d8d8f0; font-size: 15px; }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://unpkg.com/three@0.170.0/build/three.module.js",
+    "three/addons/": "https://unpkg.com/three@0.170.0/examples/jsm/"
+  }
+}
+</script>
+</head>
+<body>
+<div id="hint"><strong>Hunter Geometry Test</strong><br>Drag to orbit &middot; Wheel to zoom &middot; Right-drag to pan</div>
+<div id="labels"></div>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+// In-game hunter parameters (src/sim/config.ts, src/render/enemies.ts).
+const SKIRMISHER_COLOR = 0xff8800;
+const LANCER_COLOR = 0xff00ff;
+const SKIRMISHER_RADIUS = 1.4;
+const LANCER_RADIUS = 1.7;
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x050510);
+
+const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.1, 200);
+camera.position.set(0, 2, 30);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+document.body.appendChild(renderer.domElement);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 0, 0);
+controls.enableDamping = true;
+
+const grid = new THREE.GridHelper(48, 24, 0x2a2a55, 0x14142a);
+grid.position.y = -9.5;
+scene.add(grid);
+
+// --- Shared helpers (mirroring src/render/enemies.ts / mines.ts) ---
+
+function makeHullMaterial() {
+  return new THREE.MeshBasicMaterial({
+    color: 0x1a051a,
+    transparent: true,
+    opacity: 0.55,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+}
+
+function makeEdgeMaterial(color) {
+  return new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.95 });
+}
+
+function makeSpikeMaterial(color) {
+  return new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.9 });
+}
+
+function makeWireframeMaterial(color) {
+  return new THREE.MeshBasicMaterial({
+    color, wireframe: true, transparent: true, opacity: 0.9, depthWrite: false,
+  });
+}
+
+function addHull(group, geometry) {
+  const mesh = new THREE.Mesh(geometry, makeHullMaterial());
+  mesh.renderOrder = 0;
+  group.add(mesh);
+  return mesh;
+}
+
+function addWireframe(group, geometry, color) {
+  const mesh = new THREE.Mesh(geometry, makeWireframeMaterial(color));
+  mesh.renderOrder = 1;
+  group.add(mesh);
+  return mesh;
+}
+
+function addEdges(group, geometry, color) {
+  const edges = new THREE.LineSegments(new THREE.EdgesGeometry(geometry, 1), makeEdgeMaterial(color));
+  edges.renderOrder = 1;
+  group.add(edges);
+  return edges;
+}
+
+// One shared cone per call, translated so its base sits slightly inside
+// the hull surface (src/render/mines.ts:31-32), one mesh per direction.
+function addSpikes(group, radius, color, dirs) {
+  const height = radius * 0.7;
+  const geometry = new THREE.ConeGeometry(radius * 0.18, height, 6);
+  geometry.translate(0, height * 0.5 + radius * 0.55, 0);
+  const material = makeSpikeMaterial(color);
+  const up = new THREE.Vector3(0, 1, 0);
+  for (const d of dirs) {
+    const dir = new THREE.Vector3(d[0], d[1], d[2]).normalize();
+    const spike = new THREE.Mesh(geometry, material);
+    spike.quaternion.setFromUnitVectors(up, dir);
+    spike.renderOrder = 1;
+    group.add(spike);
+  }
+}
+
+// CylinderGeometry's axis is Y; rotate X by 90 deg to put it along Z
+// (forward is -Z, so saucer discs lie in the XY plane).
+function discGeometry(radius, thickness, segments = 32) {
+  const geometry = new THREE.CylinderGeometry(radius, radius, thickness, segments);
+  geometry.rotateX(Math.PI / 2);
+  return geometry;
+}
+
+function addDisc(group, radius, thickness, color, z = 0) {
+  const geometry = discGeometry(radius, thickness);
+  const mesh = addHull(group, geometry);
+  mesh.position.z = z;
+  const edges = addEdges(group, geometry, color);
+  edges.position.z = z;
+  return mesh;
+}
+
+// Sphere dome on the front (-Z) face of a disc of the given thickness.
+// By default it is flattened along Z (scale 0.5); pass uniform=true for
+// a full sphere at the larger (XY) radius. EdgesGeometry yields almost
+// no edges on a smooth sphere, so the dome gets a wireframe overlay
+// like S1.
+function addDome(group, discThickness, color, uniform = false) {
+  const geometry = new THREE.SphereGeometry(0.8, 24, 18);
+  const dome = addHull(group, geometry);
+  if (!uniform) dome.scale.set(1, 1, 0.5);
+  dome.position.z = -discThickness / 2;
+  const wireframe = addWireframe(group, geometry, color);
+  if (!uniform) wireframe.scale.set(1, 1, 0.5);
+  wireframe.position.z = -discThickness / 2;
+  return dome;
+}
+
+// --- Direction sets ---
+
+const AXIS_DIRS = [
+  [1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1],
+];
+
+// 12 icosahedron vertex directions (src/render/mines.ts:36-40).
+const t = (1 + Math.sqrt(5)) / 2;
+const ICOSAHEDRON_DIRS = [
+  [-1, t, 0], [1, t, 0], [-1, -t, 0], [1, -t, 0],
+  [0, -1, t], [0, 1, t], [0, -1, -t], [0, 1, -t],
+  [t, 0, -1], [t, 0, 1], [-t, 0, -1], [-t, 0, 1],
+];
+
+const CUBE_CORNER_DIRS = [];
+for (const sx of [-1, 1]) {
+  for (const sy of [-1, 1]) {
+    for (const sz of [-1, 1]) CUBE_CORNER_DIRS.push([sx, sy, sz]);
+  }
+}
+
+function rimDirs(count) {
+  const dirs = [];
+  for (let i = 0; i < count; i++) {
+    const angle = (i / count) * Math.PI * 2;
+    dirs.push([Math.cos(angle), Math.sin(angle), 0]);
+  }
+  return dirs;
+}
+
+// --- Variant builders (geometry centered on the group origin) ---
+
+function buildS1() {
+  const group = new THREE.Group();
+  const geometry = new THREE.SphereGeometry(SKIRMISHER_RADIUS, 32, 24);
+  addHull(group, geometry);
+  addWireframe(group, geometry, SKIRMISHER_COLOR);
+  return group;
+}
+
+function buildS2() {
+  const group = new THREE.Group();
+  const geometry = new THREE.IcosahedronGeometry(SKIRMISHER_RADIUS, 0);
+  addHull(group, geometry);
+  addEdges(group, geometry, SKIRMISHER_COLOR);
+  addSpikes(group, SKIRMISHER_RADIUS, SKIRMISHER_COLOR, ICOSAHEDRON_DIRS);
+  return group;
+}
+
+function buildS3() {
+  const group = new THREE.Group();
+  const geometry = new THREE.OctahedronGeometry(SKIRMISHER_RADIUS, 0);
+  addHull(group, geometry);
+  addEdges(group, geometry, SKIRMISHER_COLOR);
+  addSpikes(group, SKIRMISHER_RADIUS, SKIRMISHER_COLOR, AXIS_DIRS);
+  return group;
+}
+
+function buildS4() {
+  const group = new THREE.Group();
+  const geometry = new THREE.IcosahedronGeometry(SKIRMISHER_RADIUS, 1);
+  addHull(group, geometry);
+  addEdges(group, geometry, SKIRMISHER_COLOR);
+  return group;
+}
+
+function buildS5() {
+  const group = new THREE.Group();
+  // Ball at 50% of the standard skirmisher radius; spikes unchanged.
+  const geometry = new THREE.SphereGeometry(SKIRMISHER_RADIUS * 0.5, 24, 18);
+  addHull(group, geometry);
+  addWireframe(group, geometry, SKIRMISHER_COLOR);
+  addSpikes(group, SKIRMISHER_RADIUS, SKIRMISHER_COLOR, CUBE_CORNER_DIRS);
+  return group;
+}
+
+function buildL1() {
+  const group = new THREE.Group();
+  addDisc(group, LANCER_RADIUS, 0.35, LANCER_COLOR);
+  return group;
+}
+
+function buildL2() {
+  const group = new THREE.Group();
+  // Lathe profile (x = radius, y = height along the lathe axis), ordered
+  // from rear center out to the rim then up to a central dome. Rotating
+  // X by -90 deg maps +Y to -Z (front), so the dome faces forward.
+  const profile = [
+    new THREE.Vector2(0, -0.25),
+    new THREE.Vector2(1.7, -0.25),
+    new THREE.Vector2(1.7, 0.15),
+    new THREE.Vector2(1.55, 0.22),
+    new THREE.Vector2(1.4, 0.35),
+    new THREE.Vector2(1.0, 0.55),
+    new THREE.Vector2(0.6, 0.68),
+    new THREE.Vector2(0.25, 0.72),
+    new THREE.Vector2(0, 0.7),
+  ];
+  const geometry = new THREE.LatheGeometry(profile, 48);
+  geometry.rotateX(-Math.PI / 2);
+  addHull(group, geometry);
+  addEdges(group, geometry, LANCER_COLOR);
+  return group;
+}
+
+function buildL3() {
+  const group = new THREE.Group();
+  addDisc(group, LANCER_RADIUS, 0.3, LANCER_COLOR);
+  addDome(group, 0.3, LANCER_COLOR, true);
+  addSpikes(group, LANCER_RADIUS, LANCER_COLOR, rimDirs(12));
+  return group;
+}
+
+function buildL4() {
+  const group = new THREE.Group();
+  // TorusGeometry defaults to the XY plane with its axis along Z.
+  const torusGeometry = new THREE.TorusGeometry(1.55, 0.18, 12, 40);
+  addHull(group, torusGeometry);
+  addWireframe(group, torusGeometry, LANCER_COLOR);
+  addDisc(group, LANCER_RADIUS, 0.3, LANCER_COLOR);
+  addDome(group, 0.3, LANCER_COLOR);
+  return group;
+}
+
+function buildL5() {
+  const group = new THREE.Group();
+  addDisc(group, 1.7, 0.25, LANCER_COLOR, -0.45);
+  addDisc(group, 1.3, 0.25, LANCER_COLOR, 0.45);
+  const hubGeometry = discGeometry(0.35, 1.2, 16);
+  addHull(group, hubGeometry);
+  addEdges(group, hubGeometry, LANCER_COLOR);
+  addSpikes(group, LANCER_RADIUS, LANCER_COLOR, [
+    [0, 0, -1], [0, 0, 1], ...rimDirs(8),
+  ]);
+  return group;
+}
+
+// --- Placement: 2 rows x 5 columns ---
+
+const labelsRoot = document.getElementById('labels');
+const models = [];
+
+function place(label, kind, builder, x, y, index) {
+  const group = builder();
+  group.position.set(x, y, 0);
+  scene.add(group);
+
+  const element = document.createElement('div');
+  element.className = `label ${kind}`;
+  element.textContent = label;
+  labelsRoot.appendChild(element);
+
+  // Deterministic tumble axis/speed derived from the variant index.
+  const axis = new THREE.Vector3(
+    Math.sin(index * 2.399963),
+    Math.cos(index * 1.7 + 0.5),
+    Math.sin(index * 0.9 + 1.2),
+  ).normalize();
+  models.push({ group, element, axis, speed: 0.3 + 0.05 * index });
+}
+
+const columns = [-16, -8, 0, 8, 16];
+const skirmishers = [buildS1, buildS2, buildS3, buildS4, buildS5];
+const lancers = [buildL1, buildL2, buildL3, buildL4, buildL5];
+skirmishers.forEach((builder, i) => place(`S${i + 1}`, 'skirmisher', builder, columns[i], 6, i));
+lancers.forEach((builder, i) => place(`L${i + 1}`, 'lancer', builder, columns[i], -6, 5 + i));
+
+// --- Render loop ---
+
+const clock = new THREE.Clock();
+const scratch = new THREE.Vector3();
+
+function animate() {
+  requestAnimationFrame(animate);
+  const dt = Math.min(clock.getDelta(), 0.05);
+  controls.update();
+
+  for (const model of models) {
+    model.group.rotateOnAxis(model.axis, model.speed * dt);
+    scratch.copy(model.group.position);
+    scratch.y -= 3.4;
+    scratch.project(camera);
+    if (scratch.z > 1) {
+      model.element.style.display = 'none';
+    } else {
+      model.element.style.display = '';
+      const x = (scratch.x * 0.5 + 0.5) * window.innerWidth;
+      const y = (-scratch.y * 0.5 + 0.5) * window.innerHeight;
+      model.element.style.transform = `translate(-50%, -50%) translate(${x}px, ${y}px)`;
+    }
+  }
+
+  renderer.render(scene, camera);
+}
+animate();
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+</script>
+</body>
+</html>
