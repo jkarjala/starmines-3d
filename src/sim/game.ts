@@ -20,6 +20,15 @@ import {
 import type { Enemy, EnemyBolt } from './enemies';
 import { checkLaserMineCollisions, checkShipMineCollisions, createMines, seedWaveRng, spawnWave, updateMines } from './mines';
 import type { Mine } from './mines';
+import {
+  checkLaserBossCollisions,
+  checkLaserLaunchedMineCollisions,
+  checkLaunchedMineShipCollisions,
+  createBoss,
+  spawnBoss,
+  updateBoss,
+} from './boss';
+import type { Boss } from './boss';
 import { checkLaserPodCollisions, createPickups, updatePickups } from './pickups';
 import type { Pickup, PickupReward } from './pickups';
 import type { DebugOptions } from './debug';
@@ -68,7 +77,7 @@ export interface ExplosionEvent {
   // 1; 0 = never spawned). Lets consumers detect a fresh event even
   // when a pool slot is overwritten while still active.
   id: number;
-  kind: 'mine' | 'ship' | 'hunter';
+  kind: 'mine' | 'ship' | 'hunter' | 'boss';
   position: Vec3;
   velocity: Vec3;
 }
@@ -87,6 +96,7 @@ export interface SimState {
   mines: Mine[];
   enemies: Enemy[];
   enemyBolts: EnemyBolt[];
+  boss: Boss;
   pickups: Pickup[];
   overchargeTimer: number;
   overchargePickups: number;
@@ -124,6 +134,7 @@ export function createSimState(config: SimConfig): SimState {
     mines: createMines(config.minePoolSize),
     enemies: createEnemies(config.enemyPoolSize),
     enemyBolts: createEnemyBolts(config.enemyBoltPoolSize),
+    boss: createBoss(config),
     pickups: createPickups(config.pickupPoolSize),
     overchargeTimer: 0,
     overchargePickups: 0,
@@ -245,6 +256,7 @@ export function resetSim(state: SimState, config: SimConfig, startWave = 1): voi
   seedWaveRng(state, config);
   spawnWave(state, config);
   spawnHunters(state, config);
+  spawnBoss(state, config);
 }
 
 function ageFlashes(state: SimState, dt: number, config: SimConfig): void {
@@ -289,6 +301,7 @@ export function stepSim(state: SimState, input: InputState, dt: number, config: 
     state.deathTimer -= dt;
     updateMines(state, dt, config);
     updateEnemies(state, dt, config);
+    updateBoss(state, dt, config);
     checkHunterMineCollisions(state, config);
     checkEnemyBoltMineCollisions(state, config);
     updatePickups(state, dt, config);
@@ -329,10 +342,14 @@ export function stepSim(state: SimState, input: InputState, dt: number, config: 
   updateLasers(state, input, dt, config, debug?.dual ?? false, autoSteering);
   updateMines(state, dt, config);
   updateEnemies(state, dt, config);
+  updateBoss(state, dt, config);
   checkHunterMineCollisions(state, config);
   checkEnemyBoltMineCollisions(state, config);
   checkLaserMineCollisions(state, config);
   checkLaserHunterCollisions(state, config);
+  checkLaserBossCollisions(state, config);
+  checkLaserLaunchedMineCollisions(state, config);
+  checkLaunchedMineShipCollisions(state, config, debug?.god ?? false);
   checkLaserBoltCollisions(state, config);
   checkLaserPodCollisions(state, config);
   checkShipMineCollisions(state, config, debug?.god ?? false);
@@ -359,11 +376,12 @@ export function stepSim(state: SimState, input: InputState, dt: number, config: 
       break;
     }
   }
-  if (!state.gameOver && state.mines.length > 0 && !anyMineActive && !anyHunterActive) {
+  if (!state.gameOver && state.mines.length > 0 && !anyMineActive && !anyHunterActive && !state.boss.active) {
     state.wave += 1;
     seedWaveRng(state, config);
     spawnWave(state, config);
     spawnHunters(state, config);
+    spawnBoss(state, config);
     state.flags.waveCleared = true;
     // Hold growth for the fanfare only on a real clear (new wave >= 2);
     // the initial wave 0 -> 1 spawn grows immediately.
@@ -387,6 +405,7 @@ export function debugAdvanceWave(state: SimState, config: SimConfig): void {
   seedWaveRng(state, config);
   spawnWave(state, config);
   spawnHunters(state, config);
+  spawnBoss(state, config);
   state.spawnHoldTimer = config.fanfareDuration;
   state.flags.waveCleared = true;
 }

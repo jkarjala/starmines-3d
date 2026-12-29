@@ -442,7 +442,7 @@ export function createSoundEngine(config: SimConfig): SoundEngine {
     modulator.stop(t + p.duration + 0.02);
   }
 
-  function playExplosion(kind: 'mine' | 'ship' | 'hunter', position: Vec3): void {
+  function playExplosion(kind: 'mine' | 'ship' | 'hunter' | 'boss', position: Vec3): void {
     if (!ctx || !master || !noiseBuffer) return;
     const p = explosionParams(kind);
     const t = ctx.currentTime;

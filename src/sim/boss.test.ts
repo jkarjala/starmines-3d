@@ -1,0 +1,361 @@
+import { describe, expect, it } from 'vitest';
+import {
+  bossCurrentRadius,
+  bossCurrentScale,
+  bossMineCountForWave,
+  checkLaserBossCollisions,
+  checkLaserLaunchedMineCollisions,
+  checkLaunchedMineShipCollisions,
+  spawnBoss,
+  updateBoss,
+} from './boss';
+import type { BossMine } from './boss';
+import { DEFAULT_CONFIG } from './config';
+import { createSimState, stepSim } from './game';
+import type { SimState } from './game';
+import { createInputState } from './input';
+import { spawnHunters } from './enemies';
+import { seedWaveRng, spawnWave } from './mines';
+import type { Laser } from './lasers';
+
+const dt = DEFAULT_CONFIG.dt;
+
+function freshState(wave: number): SimState {
+  const state = createSimState(DEFAULT_CONFIG);
+  state.wave = wave;
+  return state;
+}
+
+// Mirror resetSim's spawn order so RNG consumption matches real play.
+function spawnWaveAndBoss(wave: number): SimState {
+  const state = freshState(wave);
+  seedWaveRng(state, DEFAULT_CONFIG);
+  spawnWave(state, DEFAULT_CONFIG);
+  spawnHunters(state, DEFAULT_CONFIG);
+  spawnBoss(state, DEFAULT_CONFIG);
+  return state;
+}
+
+function orbitingMines(state: SimState): BossMine[] {
+  return state.boss.mines.filter((m) => m.state === 'orbit');
+}
+
+function launchedMines(state: SimState): BossMine[] {
+  return state.boss.mines.filter((m) => m.state === 'launched');
+}
+
+function placeLaser(state: SimState, x: number, y: number, z: number): Laser {
+  const laser = state.lasers.find((l) => !l.active) ?? state.lasers[0]!;
+  laser.active = true;
+  laser.position = { x, y, z };
+  laser.velocity = { x: 0, y: 0, z: 0 };
+  laser.life = 1;
+  return laser;
+}
+
+function dist(a: { x: number; y: number; z: number }, b: { x: number; y: number; z: number }): number {
+  return Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+}
+
+function length(v: { x: number; y: number; z: number }): number {
+  return Math.hypot(v.x, v.y, v.z);
+}
+
+function dot(a: { x: number; y: number; z: number }, b: { x: number; y: number; z: number }): number {
+  return a.x * b.x + a.y * b.y + a.z * b.z;
+}
+
+// Fully grown boss: spawnAge past mineGrowDuration so growth is done.
+function grownBoss(wave = 4): SimState {
+  const state = spawnWaveAndBoss(wave);
+  state.boss.spawnAge = Number.POSITIVE_INFINITY;
+  return state;
+}
+
+describe('bossMineCountForWave', () => {
+  it('is 0 on non-boss waves', () => {
+    for (const wave of [1, 2, 3, 5, 6, 7, 9, 11, 13, 15]) {
+      expect(bossMineCountForWave(wave)).toBe(0);
+    }
+  });
+
+  it('grows by one per boss wave and caps at bossMaxMines', () => {
+    expect(bossMineCountForWave(4)).toBe(2);
+    expect(bossMineCountForWave(8)).toBe(3);
+    expect(bossMineCountForWave(12)).toBe(4);
+    expect(bossMineCountForWave(16)).toBe(5);
+    expect(bossMineCountForWave(40)).toBe(11);
+    expect(bossMineCountForWave(44)).toBe(12);
+    expect(bossMineCountForWave(60)).toBe(16);
+    expect(bossMineCountForWave(64)).toBe(16);
+    expect(bossMineCountForWave(100)).toBe(16);
+  });
+});
+
+describe('spawnBoss', () => {
+  it('spawns nothing on non-boss waves', () => {
+    const state = spawnWaveAndBoss(3);
+    expect(state.boss.active).toBe(false);
+    expect(state.boss.mines.every((m) => m.state === 'inactive')).toBe(true);
+  });
+
+  it('spawns on the far side of the core with 2 orbiting mines on wave 4', () => {
+    const state = spawnWaveAndBoss(4);
+    const boss = state.boss;
+    expect(boss.active).toBe(true);
+    // Ship spawns at (0, 0, 28): dominant axis z, opposite sign, coreHalf + 10.
+    expect(boss.position).toEqual({ x: 0, y: 0, z: -20 });
+    expect(boss.radius).toBe(DEFAULT_CONFIG.bossRadius);
+    expect(Math.abs(boss.orbitSpeed)).toBeCloseTo(DEFAULT_CONFIG.bossOrbitSpeed);
+    expect(orbitingMines(state)).toHaveLength(2);
+    for (const mine of orbitingMines(state)) {
+      expect(dist(mine.position, boss.position)).toBeCloseTo(DEFAULT_CONFIG.bossMineOrbitRadius);
+    }
+  });
+
+  it('spawns 3 orbiting mines on wave 8', () => {
+    expect(orbitingMines(spawnWaveAndBoss(8))).toHaveLength(3);
+  });
+
+  it('is deterministic for a given wave seed', () => {
+    const a = spawnWaveAndBoss(4);
+    const b = spawnWaveAndBoss(4);
+    expect(b.boss.position).toEqual(a.boss.position);
+    expect(b.boss.orbitSpeed).toBe(a.boss.orbitSpeed);
+    expect(b.boss.orbitAxis).toEqual(a.boss.orbitAxis);
+    expect(b.boss.mines.map((m) => m.position)).toEqual(a.boss.mines.map((m) => m.position));
+  });
+});
+
+describe('boss growth and scale', () => {
+  it('grows linearly from mineGrowStartRadius to bossRadius', () => {
+    const state = spawnWaveAndBoss(4);
+    state.boss.spawnAge = 0;
+    expect(bossCurrentRadius(state.boss, DEFAULT_CONFIG)).toBeCloseTo(DEFAULT_CONFIG.mineGrowStartRadius);
+    state.boss.spawnAge = DEFAULT_CONFIG.mineGrowDuration / 2;
+    const mid = DEFAULT_CONFIG.mineGrowStartRadius + (DEFAULT_CONFIG.bossRadius - DEFAULT_CONFIG.mineGrowStartRadius) / 2;
+    expect(bossCurrentRadius(state.boss, DEFAULT_CONFIG)).toBeCloseTo(mid);
+    state.boss.spawnAge = DEFAULT_CONFIG.mineGrowDuration;
+    expect(bossCurrentRadius(state.boss, DEFAULT_CONFIG)).toBeCloseTo(DEFAULT_CONFIG.bossRadius);
+    expect(bossCurrentScale(state.boss, DEFAULT_CONFIG)).toBeCloseTo(1);
+  });
+
+  it('stays anchored and frozen while growing or held', () => {
+    const state = spawnWaveAndBoss(4);
+    const spawnPos = { ...state.boss.position };
+    updateBoss(state, dt, DEFAULT_CONFIG);
+    expect(state.boss.spawnAge).toBeCloseTo(dt);
+    expect(state.boss.age).toBe(0);
+    expect(state.boss.position).toEqual(spawnPos);
+
+    const held = spawnWaveAndBoss(4);
+    held.spawnHoldTimer = 1;
+    updateBoss(held, dt, DEFAULT_CONFIG);
+    expect(held.boss.spawnAge).toBe(0);
+    expect(held.boss.position).toEqual(spawnPos);
+  });
+});
+
+describe('boss core orbit', () => {
+  it('orbits the core at bossCoreOrbitRadius in its orbit plane', () => {
+    const state = grownBoss(4);
+    updateBoss(state, dt, DEFAULT_CONFIG);
+    const boss = state.boss;
+    expect(length(boss.position)).toBeCloseTo(DEFAULT_CONFIG.bossCoreOrbitRadius);
+    expect(dot(boss.position, boss.orbitAxis)).toBeCloseTo(0, 6);
+    expect(dot(boss.position, boss.velocity)).toBeCloseTo(0, 6);
+    expect(length(boss.velocity)).toBeCloseTo(Math.abs(boss.orbitSpeed) * DEFAULT_CONFIG.bossCoreOrbitRadius);
+    // Position follows the accumulated angle, not integration.
+    const c = Math.cos(boss.angle);
+    const s = Math.sin(boss.angle);
+    const r = DEFAULT_CONFIG.bossCoreOrbitRadius;
+    expect(boss.position.x).toBeCloseTo(r * (c * boss.orbitU.x + s * boss.orbitV.x));
+    expect(boss.position.y).toBeCloseTo(r * (c * boss.orbitU.y + s * boss.orbitV.y));
+    expect(boss.position.z).toBeCloseTo(r * (c * boss.orbitU.z + s * boss.orbitV.z));
+  });
+
+  it('never overlaps the core cube over a full orbit, boss or orbiting mines', () => {
+    // Distance from a point to the core AABB (half-extents from config).
+    // The boss center must stay at least bossMineOrbitRadius + bossMineRadius
+    // from the cube so even a mine pointing straight at it cannot overlap;
+    // the cube corner is at coreHalf * sqrt(3) from the center, so the
+    // orbit radius must exceed that plus the mine extent.
+    const half = DEFAULT_CONFIG.arena.coreHalf;
+    const distToCore = (p: { x: number; y: number; z: number }): number => {
+      const dx = Math.max(Math.abs(p.x) - half.x, 0);
+      const dy = Math.max(Math.abs(p.y) - half.y, 0);
+      const dz = Math.max(Math.abs(p.z) - half.z, 0);
+      return Math.hypot(dx, dy, dz);
+    };
+    const state = grownBoss(4);
+    // 1200 ticks = 20 s > one full orbit period (2*pi / 0.35 ~= 17.95 s).
+    for (let i = 0; i < 1200; i++) {
+      updateBoss(state, dt, DEFAULT_CONFIG);
+      expect(distToCore(state.boss.position)).toBeGreaterThanOrEqual(
+        DEFAULT_CONFIG.bossMineOrbitRadius + DEFAULT_CONFIG.bossMineRadius,
+      );
+      for (const mine of orbitingMines(state)) {
+        expect(distToCore(mine.position)).toBeGreaterThanOrEqual(DEFAULT_CONFIG.bossMineRadius);
+      }
+    }
+  });
+
+  it('keeps orbiting mines at bossMineOrbitRadius from the boss', () => {
+    const state = grownBoss(4);
+    const before = orbitingMines(state).map((m) => ({ ...m.position }));
+    updateBoss(state, dt, DEFAULT_CONFIG);
+    const after = orbitingMines(state);
+    expect(after).toHaveLength(2);
+    for (const mine of after) {
+      expect(dist(mine.position, state.boss.position)).toBeCloseTo(DEFAULT_CONFIG.bossMineOrbitRadius);
+    }
+    expect(after.some((m, i) => dist(m.position, before[i]!) > 1e-9)).toBe(true);
+  });
+});
+
+describe('laser hits: shrink, expand, launch', () => {
+  it('first hit starts the shrink and consumes the laser', () => {
+    const state = grownBoss(4);
+    const laser = placeLaser(state, state.boss.position.x, state.boss.position.y, state.boss.position.z);
+    checkLaserBossCollisions(state, DEFAULT_CONFIG);
+    expect(laser.active).toBe(false);
+    expect(state.boss.scalePhase).toBe('shrinking');
+    expect(state.boss.scaleTimer).toBeCloseTo(DEFAULT_CONFIG.bossShrinkDuration);
+    expect(orbitingMines(state)).toHaveLength(2);
+  });
+
+  it('shrinks linearly to 50% then expands back, launching on expand completion', () => {
+    const state = grownBoss(4);
+    placeLaser(state, state.boss.position.x, state.boss.position.y, state.boss.position.z);
+    checkLaserBossCollisions(state, DEFAULT_CONFIG);
+
+    updateBoss(state, DEFAULT_CONFIG.bossShrinkDuration / 2, DEFAULT_CONFIG);
+    expect(state.boss.scalePhase).toBe('shrinking');
+    expect(bossCurrentRadius(state.boss, DEFAULT_CONFIG)).toBeCloseTo(DEFAULT_CONFIG.bossRadius * 0.75);
+
+    updateBoss(state, DEFAULT_CONFIG.bossShrinkDuration / 2, DEFAULT_CONFIG);
+    expect(state.boss.scalePhase).toBe('expanding');
+    expect(bossCurrentRadius(state.boss, DEFAULT_CONFIG)).toBeCloseTo(DEFAULT_CONFIG.bossRadius * 0.5);
+    expect(launchedMines(state)).toHaveLength(0); // no launch at shrink end
+
+    updateBoss(state, DEFAULT_CONFIG.bossExpandDuration, DEFAULT_CONFIG);
+    expect(state.boss.scalePhase).toBe('idle');
+    expect(bossCurrentRadius(state.boss, DEFAULT_CONFIG)).toBeCloseTo(DEFAULT_CONFIG.bossRadius);
+    expect(launchedMines(state)).toHaveLength(1);
+    expect(orbitingMines(state)).toHaveLength(1);
+    const launched = launchedMines(state)[0]!;
+    expect(length(launched.velocity)).toBeCloseTo(DEFAULT_CONFIG.enemyBoltSpeed);
+    expect(launched.life).toBeCloseTo(DEFAULT_CONFIG.bossMineLife - DEFAULT_CONFIG.bossExpandDuration);
+  });
+
+  it('hit during shrink is consumed with no effect', () => {
+    const state = grownBoss(4);
+    placeLaser(state, state.boss.position.x, state.boss.position.y, state.boss.position.z);
+    checkLaserBossCollisions(state, DEFAULT_CONFIG);
+    const laser = placeLaser(state, state.boss.position.x, state.boss.position.y, state.boss.position.z);
+    checkLaserBossCollisions(state, DEFAULT_CONFIG);
+    expect(laser.active).toBe(false);
+    expect(state.boss.scalePhase).toBe('shrinking');
+    expect(state.boss.scaleTimer).toBeCloseTo(DEFAULT_CONFIG.bossShrinkDuration);
+    expect(orbitingMines(state)).toHaveLength(2);
+  });
+
+  it('hit while growing is consumed with no effect', () => {
+    const state = spawnWaveAndBoss(4);
+    const laser = placeLaser(state, state.boss.position.x, state.boss.position.y, state.boss.position.z);
+    checkLaserBossCollisions(state, DEFAULT_CONFIG);
+    expect(laser.active).toBe(false);
+    expect(state.boss.active).toBe(true);
+    expect(state.boss.scalePhase).toBe('idle');
+    expect(orbitingMines(state)).toHaveLength(2);
+  });
+
+  it('final hit with no mines left kills the boss for bossScore', () => {
+    const state = grownBoss(4);
+    for (const mine of state.boss.mines) mine.state = 'inactive';
+    const scoreBefore = state.score;
+    placeLaser(state, state.boss.position.x, state.boss.position.y, state.boss.position.z);
+    checkLaserBossCollisions(state, DEFAULT_CONFIG);
+    expect(state.boss.active).toBe(false);
+    expect(state.boss.mines.every((m) => m.state === 'inactive')).toBe(true);
+    expect(state.score).toBe(scoreBefore + DEFAULT_CONFIG.bossScore);
+    expect(state.explosions.some((e) => e.active && e.kind === 'boss')).toBe(true);
+  });
+});
+
+describe('launched mines', () => {
+  function launchedMineAt(state: SimState, x: number, y: number, z: number, vx = 0, vy = 0, vz = 0): BossMine {
+    const mine = state.boss.mines[0]!;
+    mine.state = 'launched';
+    mine.position = { x, y, z };
+    mine.velocity = { x: vx, y: vy, z: vz };
+    mine.life = DEFAULT_CONFIG.bossMineLife;
+    return mine;
+  }
+
+  it('laser destroys a launched mine with a mine explosion and no score', () => {
+    const state = grownBoss(4);
+    const mine = launchedMineAt(state, 10, 0, 0, 60, 0, 0);
+    const laser = placeLaser(state, 10, 0, 0);
+    const scoreBefore = state.score;
+    checkLaserLaunchedMineCollisions(state, DEFAULT_CONFIG);
+    expect(laser.active).toBe(false);
+    expect(mine.state).toBe('inactive');
+    expect(state.score).toBe(scoreBefore);
+    expect(state.explosions.some((e) => e.active && e.kind === 'mine')).toBe(true);
+  });
+
+  it('laser does not hit orbiting mines', () => {
+    const state = grownBoss(4);
+    const mine = orbitingMines(state)[0]!;
+    const laser = placeLaser(state, mine.position.x, mine.position.y, mine.position.z);
+    checkLaserLaunchedMineCollisions(state, DEFAULT_CONFIG);
+    expect(laser.active).toBe(true);
+    expect(mine.state).toBe('orbit');
+  });
+
+  it('launched mine damages the ship; god mode only destroys the mine', () => {
+    const state = grownBoss(4);
+    const mine = launchedMineAt(state, state.ship.position.x, state.ship.position.y, state.ship.position.z);
+    checkLaunchedMineShipCollisions(state, DEFAULT_CONFIG);
+    expect(mine.state).toBe('inactive');
+    expect(state.hull).toBe(DEFAULT_CONFIG.startHull - 1);
+    expect(state.dying).toBe(true);
+
+    const god = grownBoss(4);
+    const godMine = launchedMineAt(god, god.ship.position.x, god.ship.position.y, god.ship.position.z);
+    checkLaunchedMineShipCollisions(god, DEFAULT_CONFIG, true);
+    expect(godMine.state).toBe('inactive');
+    expect(god.hull).toBe(DEFAULT_CONFIG.startHull);
+    expect(god.dying).toBe(false);
+  });
+
+  it('launched mine expires after bossMineLife and on arena hit', () => {
+    const state = grownBoss(4);
+    const expiring = launchedMineAt(state, 0, 0, 0);
+    expiring.life = 0.001;
+    updateBoss(state, dt, DEFAULT_CONFIG);
+    expect(expiring.state).toBe('inactive');
+
+    const wall = grownBoss(4);
+    const hitting = launchedMineAt(wall, 39.9, 0, 0, DEFAULT_CONFIG.enemyBoltSpeed, 0, 0);
+    updateBoss(wall, dt, DEFAULT_CONFIG);
+    expect(hitting.state).toBe('inactive');
+  });
+});
+
+describe('wave-clear gate', () => {
+  it('active boss blocks wave clear; deactivating it advances the wave', () => {
+    const state = spawnWaveAndBoss(4);
+    for (const mine of state.mines) mine.active = false;
+    for (const enemy of state.enemies) enemy.active = false;
+    stepSim(state, createInputState(), dt, DEFAULT_CONFIG);
+    expect(state.wave).toBe(4);
+    expect(state.flags.waveCleared).toBe(false);
+
+    state.boss.active = false;
+    stepSim(state, createInputState(), dt, DEFAULT_CONFIG);
+    expect(state.wave).toBe(5);
+    expect(state.flags.waveCleared).toBe(true);
+  });
+});

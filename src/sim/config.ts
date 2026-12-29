@@ -79,6 +79,16 @@ export interface SimConfig {
   enemyBoltRadius: number;
   enemyBoltLife: number;
   hunterSpawnGrace: number;
+  bossRadius: number;
+  bossMineRadius: number;
+  bossMineOrbitRadius: number;
+  bossCoreOrbitRadius: number;
+  bossOrbitSpeed: number;
+  bossShrinkDuration: number;
+  bossExpandDuration: number;
+  bossMineLife: number;
+  bossScore: number;
+  bossMaxMines: number;
   startHull: number;
   deathDelay: number; // seconds the camera holds on the ship explosion before respawn
   spawnPosition: Vec3;
@@ -151,6 +161,16 @@ export const DEFAULT_CONFIG: SimConfig = {
   enemyBoltRadius: 0.5,
   enemyBoltLife: 3.5,
   hunterSpawnGrace: 2.5,
+  bossRadius: 1.5,
+  bossMineRadius: 0.5,
+  bossMineOrbitRadius: 2.5,
+  bossCoreOrbitRadius: 22,
+  bossOrbitSpeed: 0.35,
+  bossShrinkDuration: 0.1,
+  bossExpandDuration: 0.05,
+  bossMineLife: 3.5,
+  bossScore: 1000,
+  bossMaxMines: 16,
   startHull: 3,
   deathDelay: 1.5,
   spawnPosition: { x: 0, y: 0, z: 28 },

@@ -10,7 +10,15 @@ running in [Basalt](https://basaltllm.com/) on [RTX 5090](https://www.nvidia.com
 This intro section is the only manually edited piece of content in this repository, and even here Kilo added the links :-) The new open models released December 2026 prove that the local models are now good enough for web game development, and likely many other tasks.
 Parallel game design brainstorming with an online chat is also useful, even though Kilo Plan mode is quite powerful now.
 
-The game is built with [Vite](https://vite.dev/), [TypeScript](https://www.typescriptlang.org/), and [Three.js](https://threejs.org/).
+The 128k token context size started to fill up when adding the two hunters in a single plan, continuing the plan in
+a couple of new sessions completed the plan implementation. At this point of time, ~7100 LOC game and
+~4100 LOC tests; ~420 kB source size.
+
+After hunters, the boss integration plan started looping without apparent progress. Prompting Kilo to implement only the sim
+section and its tests in a new session, it completed successfully, then in another new session the plan implementation
+completed and the result was as planned. At this time, ~7900 LOC game and ~4500 LOC tests; ~470 kB source size.
+
+The game implementation uses [Vite](https://vite.dev/), [TypeScript](https://www.typescriptlang.org/), and [Three.js](https://threejs.org/).
 
 ## Run
 

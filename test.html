@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Hunter Geometry Test</title>
+<title>Boss Geometry Test</title>
 <link rel="icon" href="data:,">
 <style>
   html, body {
@@ -35,8 +35,7 @@
     white-space: nowrap;
     will-change: transform;
   }
-  .label.skirmisher { color: #ff8800; }
-  .label.lancer { color: #ff00ff; }
+  .label.boss { color: #ff2244; }
   #hint {
     position: fixed;
     left: 12px;
@@ -58,24 +57,25 @@
 </script>
 </head>
 <body>
-<div id="hint"><strong>Hunter Geometry Test</strong><br>Drag to orbit &middot; Wheel to zoom &middot; Right-drag to pan</div>
+<div id="hint"><strong>Boss Geometry Test</strong><br>Drag to orbit &middot; Wheel to zoom &middot; Right-drag to pan</div>
 <div id="labels"></div>
 
 <script type="module">
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 
-// In-game hunter parameters (src/sim/config.ts, src/render/enemies.ts).
-const SKIRMISHER_COLOR = 0xff8800;
-const LANCER_COLOR = 0xff00ff;
-const SKIRMISHER_RADIUS = 1.4;
-const LANCER_RADIUS = 1.7;
+const BOSS_COLOR = 0xff8800;
+const BOSS_RADIUS = 1.5;
+const BOSS_MINE_RADIUS = 0.5;
+const BOSS_ORBIT_RADIUS = 2.5;
+const BOSS_MINE_COLOR = 0xff2244;
+const BOSS_MINE_HULL_COLOR = 0x1a0505;
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x050510);
 
 const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.1, 200);
-camera.position.set(0, 2, 30);
+camera.position.set(0, 2, 42);
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -86,15 +86,15 @@ const controls = new OrbitControls(camera, renderer.domElement);
 controls.target.set(0, 0, 0);
 controls.enableDamping = true;
 
-const grid = new THREE.GridHelper(48, 24, 0x2a2a55, 0x14142a);
-grid.position.y = -9.5;
+const grid = new THREE.GridHelper(64, 32, 0x2a2a55, 0x14142a);
+grid.position.y = -19;
 scene.add(grid);
 
 // --- Shared helpers (mirroring src/render/enemies.ts / mines.ts) ---
 
-function makeHullMaterial() {
+function makeHullMaterial(color = 0x1a051a) {
   return new THREE.MeshBasicMaterial({
-    color: 0x1a051a,
+    color,
     transparent: true,
     opacity: 0.55,
     side: THREE.DoubleSide,
@@ -116,8 +116,8 @@ function makeWireframeMaterial(color) {
   });
 }
 
-function addHull(group, geometry) {
-  const mesh = new THREE.Mesh(geometry, makeHullMaterial());
+function addHull(group, geometry, color = 0x1a051a) {
+  const mesh = new THREE.Mesh(geometry, makeHullMaterial(color));
   mesh.renderOrder = 0;
   group.add(mesh);
   return mesh;
@@ -154,183 +154,89 @@ function addSpikes(group, radius, color, dirs) {
   }
 }
 
-// CylinderGeometry's axis is Y; rotate X by 90 deg to put it along Z
-// (forward is -Z, so saucer discs lie in the XY plane).
-function discGeometry(radius, thickness, segments = 32) {
-  const geometry = new THREE.CylinderGeometry(radius, radius, thickness, segments);
-  geometry.rotateX(Math.PI / 2);
-  return geometry;
-}
-
-function addDisc(group, radius, thickness, color, z = 0) {
-  const geometry = discGeometry(radius, thickness);
-  const mesh = addHull(group, geometry);
-  mesh.position.z = z;
-  const edges = addEdges(group, geometry, color);
-  edges.position.z = z;
-  return mesh;
-}
-
-// Sphere dome on the front (-Z) face of a disc of the given thickness.
-// By default it is flattened along Z (scale 0.5); pass uniform=true for
-// a full sphere at the larger (XY) radius. EdgesGeometry yields almost
-// no edges on a smooth sphere, so the dome gets a wireframe overlay
-// like S1.
-function addDome(group, discThickness, color, uniform = false) {
-  const geometry = new THREE.SphereGeometry(0.8, 24, 18);
-  const dome = addHull(group, geometry);
-  if (!uniform) dome.scale.set(1, 1, 0.5);
-  dome.position.z = -discThickness / 2;
-  const wireframe = addWireframe(group, geometry, color);
-  if (!uniform) wireframe.scale.set(1, 1, 0.5);
-  wireframe.position.z = -discThickness / 2;
-  return dome;
-}
-
 // --- Direction sets ---
 
 const AXIS_DIRS = [
   [1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1],
 ];
 
-// 12 icosahedron vertex directions (src/render/mines.ts:36-40).
-const t = (1 + Math.sqrt(5)) / 2;
-const ICOSAHEDRON_DIRS = [
-  [-1, t, 0], [1, t, 0], [-1, -t, 0], [1, -t, 0],
-  [0, -1, t], [0, 1, t], [0, -1, -t], [0, 1, -t],
-  [t, 0, -1], [t, 0, 1], [-t, 0, -1], [-t, 0, 1],
-];
+// --- Boss builder (geometry centered on the group origin) ---
 
-const CUBE_CORNER_DIRS = [];
-for (const sx of [-1, 1]) {
-  for (const sy of [-1, 1]) {
-    for (const sz of [-1, 1]) CUBE_CORNER_DIRS.push([sx, sy, sz]);
-  }
-}
+// Boss: central sphere orbited by small mines in the boss's local frame.
+// Returns { group, update } instead of a bare group; update(dt, elapsed)
+// positions mines from accumulated elapsed (no per-frame integration drift)
+// and self-spins each mine about its own deterministic axis.
+function buildBoss(count) {
+  const group = new THREE.Group();
+  const geometry = new THREE.SphereGeometry(BOSS_RADIUS, 24, 18);
+  addHull(group, geometry);
+  addWireframe(group, geometry, BOSS_COLOR);
 
-function rimDirs(count) {
-  const dirs = [];
+  const orbitCount = Math.min(count, 8);
+  const mines = [];
   for (let i = 0; i < count; i++) {
-    const angle = (i / count) * Math.PI * 2;
-    dirs.push([Math.cos(angle), Math.sin(angle), 0]);
+    const mine = new THREE.Group();
+    const mineGeometry = new THREE.IcosahedronGeometry(BOSS_MINE_RADIUS, 0);
+    addHull(mine, mineGeometry, BOSS_MINE_HULL_COLOR);
+    addEdges(mine, mineGeometry, BOSS_MINE_COLOR);
+    addSpikes(mine, BOSS_MINE_RADIUS, BOSS_MINE_COLOR, AXIS_DIRS);
+    group.add(mine);
+
+    const orbitIndex = i % orbitCount;
+    // Hemisphere Fibonacci-sphere normal (z > 0): a full-sphere set has
+    // exact antipodal pairs for even N, and n / -n define the same plane.
+    const cosPhi = 1 - (orbitIndex + 0.5) / orbitCount;
+    const phi = Math.acos(cosPhi);
+    const theta = orbitIndex * 2.399963;
+    const normal = new THREE.Vector3(
+      Math.sin(phi) * Math.cos(theta),
+      Math.sin(phi) * Math.sin(theta),
+      Math.cos(phi),
+    );
+    // Orthonormal basis (u, v) perpendicular to normal.
+    const reference = Math.abs(normal.y) < 0.9
+      ? new THREE.Vector3(0, 1, 0)
+      : new THREE.Vector3(1, 0, 0);
+    const u = new THREE.Vector3().crossVectors(reference, normal).normalize();
+    const v = new THREE.Vector3().crossVectors(normal, u);
+    const sign = orbitIndex % 2 === 0 ? 1 : -1;
+    const speed = sign * (0.35 + 0.05 * orbitIndex);
+    const phase = (orbitIndex / orbitCount) * Math.PI * 2 + (i >= orbitCount ? Math.PI : 0);
+    const spinAxis = new THREE.Vector3(
+      Math.sin(i * 2.399963),
+      Math.cos(i * 1.7 + 0.5),
+      Math.sin(i * 0.9 + 1.2),
+    ).normalize();
+    mines.push({
+      mine, u, v, speed, phase, spinAxis, spinSpeed: 0.4 + 0.07 * i,
+    });
   }
-  return dirs;
+
+  function update(dt, elapsed) {
+    for (const entry of mines) {
+      const angle = entry.phase + entry.speed * elapsed;
+      entry.mine.position.set(
+        BOSS_ORBIT_RADIUS * (Math.cos(angle) * entry.u.x + Math.sin(angle) * entry.v.x),
+        BOSS_ORBIT_RADIUS * (Math.cos(angle) * entry.u.y + Math.sin(angle) * entry.v.y),
+        BOSS_ORBIT_RADIUS * (Math.cos(angle) * entry.u.z + Math.sin(angle) * entry.v.z),
+      );
+      entry.mine.rotateOnAxis(entry.spinAxis, entry.spinSpeed * dt);
+    }
+  }
+  update(0, 0);
+  return { group, update };
 }
 
-// --- Variant builders (geometry centered on the group origin) ---
-
-function buildS1() {
-  const group = new THREE.Group();
-  const geometry = new THREE.SphereGeometry(SKIRMISHER_RADIUS, 32, 24);
-  addHull(group, geometry);
-  addWireframe(group, geometry, SKIRMISHER_COLOR);
-  return group;
-}
-
-function buildS2() {
-  const group = new THREE.Group();
-  const geometry = new THREE.IcosahedronGeometry(SKIRMISHER_RADIUS, 0);
-  addHull(group, geometry);
-  addEdges(group, geometry, SKIRMISHER_COLOR);
-  addSpikes(group, SKIRMISHER_RADIUS, SKIRMISHER_COLOR, ICOSAHEDRON_DIRS);
-  return group;
-}
-
-function buildS3() {
-  const group = new THREE.Group();
-  const geometry = new THREE.OctahedronGeometry(SKIRMISHER_RADIUS, 0);
-  addHull(group, geometry);
-  addEdges(group, geometry, SKIRMISHER_COLOR);
-  addSpikes(group, SKIRMISHER_RADIUS, SKIRMISHER_COLOR, AXIS_DIRS);
-  return group;
-}
-
-function buildS4() {
-  const group = new THREE.Group();
-  const geometry = new THREE.IcosahedronGeometry(SKIRMISHER_RADIUS, 1);
-  addHull(group, geometry);
-  addEdges(group, geometry, SKIRMISHER_COLOR);
-  return group;
-}
-
-function buildS5() {
-  const group = new THREE.Group();
-  // Ball at 50% of the standard skirmisher radius; spikes unchanged.
-  const geometry = new THREE.SphereGeometry(SKIRMISHER_RADIUS * 0.5, 24, 18);
-  addHull(group, geometry);
-  addWireframe(group, geometry, SKIRMISHER_COLOR);
-  addSpikes(group, SKIRMISHER_RADIUS, SKIRMISHER_COLOR, CUBE_CORNER_DIRS);
-  return group;
-}
-
-function buildL1() {
-  const group = new THREE.Group();
-  addDisc(group, LANCER_RADIUS, 0.35, LANCER_COLOR);
-  return group;
-}
-
-function buildL2() {
-  const group = new THREE.Group();
-  // Lathe profile (x = radius, y = height along the lathe axis), ordered
-  // from rear center out to the rim then up to a central dome. Rotating
-  // X by -90 deg maps +Y to -Z (front), so the dome faces forward.
-  const profile = [
-    new THREE.Vector2(0, -0.25),
-    new THREE.Vector2(1.7, -0.25),
-    new THREE.Vector2(1.7, 0.15),
-    new THREE.Vector2(1.55, 0.22),
-    new THREE.Vector2(1.4, 0.35),
-    new THREE.Vector2(1.0, 0.55),
-    new THREE.Vector2(0.6, 0.68),
-    new THREE.Vector2(0.25, 0.72),
-    new THREE.Vector2(0, 0.7),
-  ];
-  const geometry = new THREE.LatheGeometry(profile, 48);
-  geometry.rotateX(-Math.PI / 2);
-  addHull(group, geometry);
-  addEdges(group, geometry, LANCER_COLOR);
-  return group;
-}
-
-function buildL3() {
-  const group = new THREE.Group();
-  addDisc(group, LANCER_RADIUS, 0.3, LANCER_COLOR);
-  addDome(group, 0.3, LANCER_COLOR, true);
-  addSpikes(group, LANCER_RADIUS, LANCER_COLOR, rimDirs(12));
-  return group;
-}
-
-function buildL4() {
-  const group = new THREE.Group();
-  // TorusGeometry defaults to the XY plane with its axis along Z.
-  const torusGeometry = new THREE.TorusGeometry(1.55, 0.18, 12, 40);
-  addHull(group, torusGeometry);
-  addWireframe(group, torusGeometry, LANCER_COLOR);
-  addDisc(group, LANCER_RADIUS, 0.3, LANCER_COLOR);
-  addDome(group, 0.3, LANCER_COLOR);
-  return group;
-}
-
-function buildL5() {
-  const group = new THREE.Group();
-  addDisc(group, 1.7, 0.25, LANCER_COLOR, -0.45);
-  addDisc(group, 1.3, 0.25, LANCER_COLOR, 0.45);
-  const hubGeometry = discGeometry(0.35, 1.2, 16);
-  addHull(group, hubGeometry);
-  addEdges(group, hubGeometry, LANCER_COLOR);
-  addSpikes(group, LANCER_RADIUS, LANCER_COLOR, [
-    [0, 0, -1], [0, 0, 1], ...rimDirs(8),
-  ]);
-  return group;
-}
-
-// --- Placement: 2 rows x 5 columns ---
+// --- Placement ---
 
 const labelsRoot = document.getElementById('labels');
 const models = [];
 
-function place(label, kind, builder, x, y, index) {
-  const group = builder();
+function place(label, kind, builder, x, y, index, options = {}) {
+  const result = builder(...(options.args ?? []));
+  // buildBoss returns { group, update } for its orbiting mines.
+  const group = result.group ?? result;
+  const onUpdate = options.onUpdate ?? result.update;
   group.position.set(x, y, 0);
   scene.add(group);
 
@@ -345,29 +251,42 @@ function place(label, kind, builder, x, y, index) {
     Math.cos(index * 1.7 + 0.5),
     Math.sin(index * 0.9 + 1.2),
   ).normalize();
-  models.push({ group, element, axis, speed: 0.3 + 0.05 * index });
+  models.push({
+    group, element, axis,
+    speed: options.speed ?? 0.3 + 0.05 * index,
+    onUpdate,
+    labelDrop: options.labelDrop ?? 3.4,
+  });
 }
 
-const columns = [-16, -8, 0, 8, 16];
-const skirmishers = [buildS1, buildS2, buildS3, buildS4, buildS5];
-const lancers = [buildL1, buildL2, buildL3, buildL4, buildL5];
-skirmishers.forEach((builder, i) => place(`S${i + 1}`, 'skirmisher', builder, columns[i], 6, i));
-lancers.forEach((builder, i) => place(`L${i + 1}`, 'lancer', builder, columns[i], -6, 5 + i));
+// 4x4 grid (spacing 9), row-major, counts 2..16: 15 bosses fill the
+// first 15 cells; the last cell stays empty (2..16 is 15 values).
+for (let count = 2; count <= 16; count++) {
+  const index = count - 2;
+  const x = ((index % 4) - 1.5) * 9;
+  const y = (1.5 - Math.floor(index / 4)) * 9;
+  place(`BOSS ${count}`, 'boss', buildBoss, x, y, index, {
+    speed: 0.15, labelDrop: 4.2, args: [count],
+  });
+}
 
 // --- Render loop ---
 
 const clock = new THREE.Clock();
 const scratch = new THREE.Vector3();
+let elapsed = 0;
 
 function animate() {
   requestAnimationFrame(animate);
   const dt = Math.min(clock.getDelta(), 0.05);
+  elapsed += dt;
   controls.update();
 
   for (const model of models) {
     model.group.rotateOnAxis(model.axis, model.speed * dt);
+    if (model.onUpdate) model.onUpdate(dt, elapsed);
     scratch.copy(model.group.position);
-    scratch.y -= 3.4;
+    scratch.y -= model.labelDrop;
     scratch.project(camera);
     if (scratch.z > 1) {
       model.element.style.display = 'none';

@@ -1,4 +1,6 @@
 import type { SimConfig } from '../sim/config';
+import { bossCurrentRadius } from '../sim/boss';
+import type { Boss } from '../sim/boss';
 import { enemyCurrentRadius } from '../sim/enemies';
 import type { Enemy } from '../sim/enemies';
 import { MINE_BOB_AMPLITUDE, MINE_HIT_RADIUS_SCALE, mineCurrentRadius } from '../sim/mines';
@@ -82,19 +84,49 @@ function rayEnemy(origin: Vec3, dir: Vec3, enemy: Enemy, config: SimConfig): num
   return t;
 }
 
+// Ray vs a sphere at (cx, cy, cz) with radius r. Returns t, 0 if the
+// origin is inside the sphere, or Infinity on a miss.
+function raySphere(
+  origin: Vec3,
+  dir: Vec3,
+  cx: number,
+  cy: number,
+  cz: number,
+  r: number,
+): number {
+  const ocx = origin.x - cx;
+  const ocy = origin.y - cy;
+  const ocz = origin.z - cz;
+  const b = ocx * dir.x + ocy * dir.y + ocz * dir.z;
+  const c = ocx * ocx + ocy * ocy + ocz * ocz - r * r;
+  const disc = b * b - c;
+  if (disc < 0) return Infinity;
+  const root = Math.sqrt(disc);
+  let t = -b - root;
+  if (t <= EPS) {
+    if (c < 0) return 0; // origin inside the sphere
+    return Infinity;
+  }
+  return t;
+}
+
 // Optional out-param: index of the mine / hunter hit, or -1 for an
-// arena hit. Only the nearest hit is reported.
+// arena hit. Only the nearest hit is reported. `bossHit` is true when
+// the nearest hit is the boss sphere or a launched boss mine.
 export interface AimResult {
   mineIndex: number;
   enemyIndex: number;
+  bossHit: boolean;
 }
 
 // First hit of the ray (origin + dir * t, dir unit) against the outer
-// arena wall, the inner core, active mines, and active hunters.
+// arena wall, the inner core, active mines, active hunters, and (when
+// given) the active boss sphere and its launched mines.
 // Writes the hit point into `out` and returns true; returns false if
 // nothing is hit (the outer wall always hits for an origin inside the
 // arena). When `result` is given, it reports the hit mine / hunter
-// index (-1 for arena / no hit of that kind). No allocations.
+// index (-1 for arena / no hit of that kind) and whether the boss was
+// hit. No allocations.
 export function raycastAim(
   origin: Vec3,
   dir: Vec3,
@@ -103,11 +135,13 @@ export function raycastAim(
   config: SimConfig,
   out: Vec3,
   result?: AimResult,
+  boss?: Boss,
 ): boolean {
   const arena = config.arena;
   let best = Infinity;
   let bestMine = -1;
   let bestEnemy = -1;
+  let bestBoss = false;
 
   const outerT = rayBox(origin, dir, arena.outerHalf, false);
   if (outerT > EPS && outerT < best) best = outerT;
@@ -123,6 +157,7 @@ export function raycastAim(
       best = t;
       bestMine = i;
       bestEnemy = -1;
+      bestBoss = false;
     }
   }
 
@@ -134,12 +169,43 @@ export function raycastAim(
       best = t;
       bestEnemy = i;
       bestMine = -1;
+      bestBoss = false;
+    }
+  }
+
+  if (boss && boss.active) {
+    const bossT = raySphere(
+      origin,
+      dir,
+      boss.position.x,
+      boss.position.y,
+      boss.position.z,
+      bossCurrentRadius(boss, config),
+    );
+    if (bossT < best) {
+      best = bossT;
+      bestMine = -1;
+      bestEnemy = -1;
+      bestBoss = true;
+    }
+    const launchedRadius = config.bossMineRadius * MINE_HIT_RADIUS_SCALE;
+    for (let i = 0; i < boss.mines.length; i++) {
+      const mine = boss.mines[i];
+      if (!mine || mine.state !== 'launched') continue;
+      const t = raySphere(origin, dir, mine.position.x, mine.position.y, mine.position.z, launchedRadius);
+      if (t < best) {
+        best = t;
+        bestMine = -1;
+        bestEnemy = -1;
+        bestBoss = true;
+      }
     }
   }
 
   if (result) {
     result.mineIndex = bestMine;
     result.enemyIndex = bestEnemy;
+    result.bossHit = bestBoss;
   }
   if (!Number.isFinite(best)) return false;
   out.x = origin.x + dir.x * best;

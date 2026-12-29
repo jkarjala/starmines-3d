@@ -4,6 +4,7 @@ import { createSoundEngine } from './audio/sound';
 import { PointerLockInput } from './input/pointerLockInput';
 import { TouchInput } from './input/touchInput';
 import { createArenaRenderer } from './render/arena';
+import { createBossRenderer } from './render/boss';
 import { createChaseCamera } from './render/camera';
 import { createCoreHud } from './render/coreHud';
 import { createEnemyRenderer } from './render/enemies';
@@ -41,6 +42,7 @@ const coreHud = createCoreHud(scene);
 const shipRenderer = createShipRenderer(scene);
 const laserRenderer = createLaserRenderer(scene, config.laserPoolSize);
 const mineRenderer = createMineRenderer(scene, config);
+const bossRenderer = createBossRenderer(scene, config);
 const enemyRenderer = createEnemyRenderer(scene, config);
 const pickupRenderer = createPickupRenderer(scene, config);
 const chaseCamera = createChaseCamera(camera, config.arena);
@@ -264,7 +266,7 @@ const aimShipQuat = new THREE.Quaternion();
 const aimOrigin: Vec3 = { x: 0, y: 0, z: 0 };
 const aimDirPlain: Vec3 = { x: 0, y: 0, z: 0 };
 const aimHit: Vec3 = { x: 0, y: 0, z: 0 };
-const aimResult: AimResult = { mineIndex: -1, enemyIndex: -1 };
+const aimResult: AimResult = { mineIndex: -1, enemyIndex: -1, bossHit: false };
 const aimNdcPoint = { x: 0, y: 0 };
 
 function updateAim(position: THREE.Vector3, orientation: THREE.Quaternion): void {
@@ -283,6 +285,7 @@ function updateAim(position: THREE.Vector3, orientation: THREE.Quaternion): void
     input.aimHitMineIndex = -1;
     input.aimHitEnemy = false;
     input.aimHitEnemyIndex = -1;
+    input.aimHitBoss = false;
     input.aimDir.x = aimForward.x;
     input.aimDir.y = aimForward.y;
     input.aimDir.z = aimForward.z;
@@ -312,7 +315,7 @@ function updateAim(position: THREE.Vector3, orientation: THREE.Quaternion): void
   aimDirPlain.y = aimRayDir.y;
   aimDirPlain.z = aimRayDir.z;
 
-  if (raycastAim(aimOrigin, aimDirPlain, state.mines, state.enemies, config, aimHit, aimResult)) {
+  if (raycastAim(aimOrigin, aimDirPlain, state.mines, state.enemies, config, aimHit, aimResult, state.boss)) {
     const dx = aimHit.x - aimOrigin.x;
     const dy = aimHit.y - aimOrigin.y;
     const dz = aimHit.z - aimOrigin.z;
@@ -327,6 +330,7 @@ function updateAim(position: THREE.Vector3, orientation: THREE.Quaternion): void
     input.aimHitMineIndex = aimResult.mineIndex;
     input.aimHitEnemy = aimResult.enemyIndex >= 0;
     input.aimHitEnemyIndex = aimResult.enemyIndex;
+    input.aimHitBoss = aimResult.bossHit;
   } else {
     aimHit.x = aimOrigin.x + aimDirPlain.x * MAX_LASER_RANGE;
     aimHit.y = aimOrigin.y + aimDirPlain.y * MAX_LASER_RANGE;
@@ -335,6 +339,7 @@ function updateAim(position: THREE.Vector3, orientation: THREE.Quaternion): void
     input.aimHitMineIndex = -1;
     input.aimHitEnemy = false;
     input.aimHitEnemyIndex = -1;
+    input.aimHitBoss = false;
   }
   input.aimTargetPoint.x = aimHit.x;
   input.aimTargetPoint.y = aimHit.y;
@@ -422,6 +427,7 @@ function frame(now: number): void {
   arenaRenderer.sync(state);
   shipRenderer.sync(renderPos, renderQuat, input, !state.dying);
   mineRenderer.sync(state);
+  bossRenderer.sync(state);
   pickupRenderer.sync(state, renderPos, input);
   shipVelocity.set(state.ship.velocity.x, state.ship.velocity.y, state.ship.velocity.z);
   chaseCamera.update(renderPos, renderQuat, shipVelocity, frameDt);

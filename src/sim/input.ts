@@ -65,6 +65,8 @@ export interface InputState {
   // Whether the camera ray hit a hunter (and which pool slot, -1 = none).
   aimHitEnemy: boolean;
   aimHitEnemyIndex: number;
+  // Whether the camera ray hit the boss sphere or a launched boss mine.
+  aimHitBoss: boolean;
   locked: boolean;
   // Set on first touch (see src/input/touchInput.ts); used only for the
   // controls-hint text swap.
@@ -93,6 +95,7 @@ export function createInputState(): InputState {
     aimHitMineIndex: -1,
     aimHitEnemy: false,
     aimHitEnemyIndex: -1,
+    aimHitBoss: false,
     locked: false,
     touchMode: false,
   };
@@ -123,6 +126,7 @@ export function resetInputState(input: InputState): void {
   input.aimHitMineIndex = -1;
   input.aimHitEnemy = false;
   input.aimHitEnemyIndex = -1;
+  input.aimHitBoss = false;
   input.locked = false;
   input.touchMode = false;
 }
@@ -144,6 +148,7 @@ export function clearTransientInput(input: InputState): void {
   input.firing = false;
   input.aimX = 0;
   input.aimY = 0;
+  input.aimHitBoss = false;
 }
 
 // Accumulate one mouse movement into the virtual cursor and clamp the

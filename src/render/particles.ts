@@ -8,6 +8,7 @@ export interface ParticleRenderer {
 const MINE_BURST = 28;
 const HUNTER_BURST = 48;
 const SHIP_BURST = 90;
+const BOSS_BURST = 90;
 const DRAG = 1.2; // exponential velocity damping (1/s)
 const TWO_PI = Math.PI * 2;
 
@@ -120,6 +121,8 @@ export function createParticleRenderer(
         event.active = false; // consume
         if (event.kind === 'ship') {
           spawnBurst(event.position.x, event.position.y, event.position.z, event.velocity.x, event.velocity.y, event.velocity.z, SHIP_BURST, 8, 24, 0.8, 1.5);
+        } else if (event.kind === 'boss') {
+          spawnBurst(event.position.x, event.position.y, event.position.z, event.velocity.x, event.velocity.y, event.velocity.z, BOSS_BURST, 8, 24, 0.8, 1.5);
         } else if (event.kind === 'hunter') {
           spawnBurst(event.position.x, event.position.y, event.position.z, event.velocity.x, event.velocity.y, event.velocity.z, HUNTER_BURST, 6, 18, 0.6, 1.2);
         } else {

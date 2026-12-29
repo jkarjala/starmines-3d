@@ -183,6 +183,57 @@ and a hunter proximity alarm (`hunterAlarmParams`, nearest active
 hunter via `nearestEnemyCenter`) in `src/audio/soundMath.ts` /
 `src/audio/sound.ts`.
 
+## Boss
+`src/sim/boss.ts`: a single boss sphere (`state.boss`, one instance, not
+pooled) spawned by `spawnBoss` immediately after `spawnHunters` at every
+wave spawn site (`resetSim`, `stepSim` wave-advance, `debugAdvanceWave`),
+after `seedWaveRng`, so mine/hunter layout and RNG order are unaffected.
+It appears only on waves divisible by 4 (4, 8, 12, …), on the far side of
+the core cube from the spawn point (`dot(pos, spawnPosition) < 0`), at
+distance `bossCoreOrbitRadius` (22) from the core center. It grows in place
+like mines/hunters: `bossCurrentScale` interpolates linearly from
+`mineGrowStartRadius` (0.1) to `bossRadius` (1.5) over `mineGrowDuration`
+(1.0 s), and `updateBoss` anchors it at its spawn position while growing.
+Once grown it orbits the core on a circle of radius 22 in a random plane
+containing the spawn direction (random unit normal perpendicular to the
+spawn direction, angular speed 0.35 rad/s, random sign); the position is
+computed from the accumulated angle, never integrated, so it cannot drift
+or tunnel. The radius must exceed the cube corner distance
+(`coreHalf * sqrt(3)` ≈ 17.32) plus the orbiting-mine extent
+(`bossMineOrbitRadius` 2.5 + `bossMineRadius` 0.5), otherwise the orbit
+passes through the cube near its corners; 22 keeps the boss center at
+least 4.68 from the cube in the worst (body-diagonal) direction. The boss blocks wave clear like hunters (`isWaveClear` requires
+`!state.boss.active`); launched mines do not block (they are projectiles).
+The boss carries `bossMineCountForWave` orbiting mines (2 on wave 4, +1
+per following boss, capped at `bossMaxMines` 16) in a pool of 16
+`BossMine`s, each orbiting the boss at `bossMineOrbitRadius` (2.5) in its
+own random plane at 1.2–2.0 rad/s, positioned from the boss age. A laser
+hit on the sphere (point-vs-sphere at `bossCurrentRadius`) starts a
+shrink/expand cycle: shrink linearly to 50% over `bossShrinkDuration`
+(0.1 s), then expand back over `bossExpandDuration` (0.05 s); hits during
+the cycle are consumed with no effect. When the expand completes, the
+first remaining orbiting mine launches at the ship, leading it by its
+current velocity (`shipPos + shipVel * (dist / enemyBoltSpeed)`, distance
+measured from the mine's actual orbiting position, guarded against
+`enemyBoltSpeed <= 0`). Launched mines fly straight at `enemyBoltSpeed`
+(60), do not bounce, and deactivate on arena hit or `bossMineLife`
+(3.5 s) expiry; they damage the ship on contact (hit radius
+`bossMineRadius * MINE_HIT_RADIUS_SCALE`, 1.25) via the shared
+`damageShip` path. A laser hit on a launched mine deactivates both with
+no score. When a laser hit lands with no orbiting mines left, the boss
+dies: it deactivates, records a `'boss'` explosion at its position with
+its velocity, and awards `bossScore` (1000) — the only boss score.
+Aiming (`raycastAim`) tests the boss sphere at `bossCurrentRadius` and
+launched mines at `bossMineRadius * MINE_HIT_RADIUS_SCALE`, reporting
+`AimResult.bossHit` / `InputState.aimHitBoss`; the HUD reticle turns red
+and the sightline highlights (orange, at the boss sphere or the launched
+mine) on a boss hit. Rendered by `src/render/boss.ts` (orange wireframe
+sphere scaled by `bossCurrentScale`, plus a pool of 16 spiky red
+icosahedron mines with six axis spikes, tumbling from `state.time`; no
+prev-pose interpolation). Boss explosions burst 90 particles with the
+ship's speed/life ranges in `src/render/particles.ts`, and
+`explosionParams('boss')` uses the ship's audio params.
+
 ## Gold Carriers & pickup pods
 From wave 2, `spawnWave` marks 1–2 distinct activated mines as Gold
 Carriers (`isGoldCarrier`, radius `goldCarrierRadius` 1.9, +200 on a
@@ -256,7 +307,8 @@ cursor reticle/nose dot (see Aiming below).
 Pooled ship/laser/mine/enemy meshes (mines: spiky wireframe
 icosahedra, slow tumble from `state.time`; hunters: spiky wireframe
 spheres/discs in `src/render/enemies.ts`, interpolated between sim ticks
-like lasers). Chase camera 7 u back / 3.2 u up,
+like lasers; boss: orange wireframe sphere plus spiky mine pool in
+`src/render/boss.ts`, no interpolation). Chase camera 7 u back / 3.2 u up,
 smooth-damped `1 - exp(-8·dt)`, with a velocity lead of `v/8` on the
 desired position (cancelling the first-order follower's steady-state
 lag, so a wall bounce that flips velocity does not swing the camera
@@ -299,7 +351,7 @@ travel, strobing into apparent parallel copies while strafing.
 Collisions record one-shot explosion events (`state.explosions`, pool of
 8) consumed by `src/render/particles.ts`: a pooled additive burst of
   camera-facing spinning triangles (28 particles for a mine, 48 for a
-  hunter, 90 for a ship hit at the pre-respawn position), cooling from white through yellow and
+  hunter, 90 for a ship hit at the pre-respawn position or a boss kill), cooling from white through yellow and
 orange to red as they shrink with life, damped by drag. Each event
 carries the exploding object's velocity at the hit (mine drift, or ship
 velocity before it is zeroed), which is added to every particle's

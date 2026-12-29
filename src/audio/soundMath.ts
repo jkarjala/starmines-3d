@@ -167,8 +167,8 @@ export interface ExplosionSoundParams {
 
 // Filtered noise burst plus a sub-bass sine drop. Ship hits are
 // longer, lower, and louder than mine hits; hunter kills sit between.
-export function explosionParams(kind: 'mine' | 'ship' | 'hunter'): ExplosionSoundParams {
-  if (kind === 'ship') {
+export function explosionParams(kind: 'mine' | 'ship' | 'hunter' | 'boss'): ExplosionSoundParams {
+  if (kind === 'ship' || kind === 'boss') {
     return { duration: 1.9, noiseStartFreq: 1000, noiseEndFreq: 55, subFreq: 38, gain: 0.8, subGain: 0.7 };
   }
   if (kind === 'hunter') {

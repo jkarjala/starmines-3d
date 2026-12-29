@@ -241,7 +241,7 @@ export function updateMines(state: SimState, dt: number, config: SimConfig): voi
 // Record a one-shot explosion cue for the render layer. First inactive
 // slot wins; overwrites slot 0 when the pool is full. `velocity` must be
 // captured before the source is deactivated / its velocity zeroed.
-export function recordExplosion(state: SimState, kind: 'mine' | 'ship' | 'hunter', x: number, y: number, z: number, velocity: Vec3): void {
+export function recordExplosion(state: SimState, kind: 'mine' | 'ship' | 'hunter' | 'boss', x: number, y: number, z: number, velocity: Vec3): void {
   let slot = state.explosions[0];
   for (let i = 0; i < state.explosions.length; i++) {
     const candidate = state.explosions[i];

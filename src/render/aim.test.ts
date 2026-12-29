@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { createBoss } from '../sim/boss';
+import type { Boss } from '../sim/boss';
 import { DEFAULT_CONFIG } from '../sim/config';
 import { createEnemies } from '../sim/enemies';
 import type { Enemy } from '../sim/enemies';
@@ -30,15 +32,24 @@ function makeEnemy(x: number, y: number, z: number, overrides: Partial<Enemy> = 
   return { ...enemy, ...overrides };
 }
 
+function makeBoss(x: number, y: number, z: number, overrides: Partial<Boss> = {}): Boss {
+  const boss = createBoss();
+  boss.active = true;
+  boss.position = { x, y, z };
+  boss.spawnAge = Number.POSITIVE_INFINITY; // fully grown
+  return { ...boss, ...overrides };
+}
+
 function aim(
   origin: { x: number; y: number; z: number },
   dir: { x: number; y: number; z: number },
   mines: Mine[] = [],
   enemies: Enemy[] = [],
+  boss?: Boss,
 ) {
   const out = createVec3();
-  const result: AimResult = { mineIndex: -1, enemyIndex: -1 };
-  const hit = raycastAim(origin, dir, mines, enemies, DEFAULT_CONFIG, out, result);
+  const result: AimResult = { mineIndex: -1, enemyIndex: -1, bossHit: false };
+  const hit = raycastAim(origin, dir, mines, enemies, DEFAULT_CONFIG, out, result, boss);
   return { hit, out, result };
 }
 
@@ -100,7 +111,7 @@ describe('raycastAim', () => {
   });
 
   it('reports the hit mine index, -1 for arena hits', () => {
-    const result: AimResult = { mineIndex: 99, enemyIndex: 99 };
+    const result: AimResult = { mineIndex: 99, enemyIndex: 99, bossHit: true };
     const out = createVec3();
     raycastAim({ x: 0, y: 0, z: 28 }, { x: 0, y: 0, z: -1 }, [makeMine(0, 0, 20), makeMine(0, 0, 15)], [], DEFAULT_CONFIG, out, result);
     expect(result.mineIndex).toBe(0); // nearer along the ray: z=20 (t=6) beats z=15 (t=11)
@@ -148,6 +159,46 @@ describe('raycastAim', () => {
     expect(hit).toBe(true);
     expect(out).toEqual({ x: 0, y: 0, z: 10 });
     expect(result.enemyIndex).toBe(-1);
+  });
+
+  it('hits the boss sphere nearer than the arena', () => {
+    const { hit, out, result } = aim({ x: 0, y: 0, z: 28 }, { x: 0, y: 0, z: -1 }, [], [], makeBoss(0, 0, 20));
+    expect(hit).toBe(true);
+    expect(out.z).toBeCloseTo(21.5); // entry: boss z 20 + bossRadius 1.5
+    expect(result.bossHit).toBe(true);
+    expect(result.mineIndex).toBe(-1);
+    expect(result.enemyIndex).toBe(-1);
+  });
+
+  it('hits a launched boss mine', () => {
+    const boss = makeBoss(0, 0, 10);
+    boss.mines[0]!.state = 'launched';
+    boss.mines[0]!.position = { x: 0, y: 0, z: 20 };
+    const { hit, out, result } = aim({ x: 0, y: 0, z: 28 }, { x: 0, y: 0, z: -1 }, [], [], boss);
+    expect(hit).toBe(true);
+    expect(out.z).toBeCloseTo(20.625); // entry: mine z 20 + bossMineRadius 0.5 * 1.25
+    expect(result.bossHit).toBe(true);
+  });
+
+  it('ignores orbiting boss mines and inactive bosses', () => {
+    const orbiting = makeBoss(10, 0, 10); // off-axis: ray misses the sphere
+    orbiting.mines[0]!.state = 'orbit';
+    orbiting.mines[0]!.position = { x: 0, y: 0, z: 20 };
+    const miss = aim({ x: 0, y: 0, z: 28 }, { x: 0, y: 0, z: -1 }, [], [], orbiting);
+    expect(miss.out).toEqual({ x: 0, y: 0, z: 10 }); // falls through to the core
+    expect(miss.result.bossHit).toBe(false);
+    const inactive = aim({ x: 0, y: 0, z: 28 }, { x: 0, y: 0, z: -1 }, [], [], makeBoss(0, 0, 20, { active: false }));
+    expect(inactive.out).toEqual({ x: 0, y: 0, z: 10 });
+    expect(inactive.result.bossHit).toBe(false);
+  });
+
+  it('nearest of mine and boss wins', () => {
+    const mineFirst = aim({ x: 0, y: 0, z: 28 }, { x: 0, y: 0, z: -1 }, [makeMine(0, 0, 20)], [], makeBoss(0, 0, 15));
+    expect(mineFirst.result.mineIndex).toBe(0);
+    expect(mineFirst.result.bossHit).toBe(false);
+    const bossFirst = aim({ x: 0, y: 0, z: 28 }, { x: 0, y: 0, z: -1 }, [makeMine(0, 0, 15)], [], makeBoss(0, 0, 20));
+    expect(bossFirst.result.bossHit).toBe(true);
+    expect(bossFirst.result.mineIndex).toBe(-1);
   });
 
   it('ignores the core when the origin is already inside it', () => {

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { SimConfig } from '../sim/config';
 import type { SimState } from '../sim/game';
 import type { InputState } from '../sim/input';
+import { bossCurrentRadius } from '../sim/boss';
 import { enemyCurrentRadius } from '../sim/enemies';
 import { MINE_BOB_AMPLITUDE, MINE_HIT_RADIUS_SCALE, mineCurrentRadius } from '../sim/mines';
 import type { Vec3 } from '../sim/vec3';
@@ -57,7 +58,7 @@ export function createSightline(scene: THREE.Scene, config: SimConfig): Sightlin
   const origin: Vec3 = { x: 0, y: 0, z: 0 };
   const dir: Vec3 = { x: 0, y: 0, z: 0 };
   const hit: Vec3 = { x: 0, y: 0, z: 0 };
-  const result: AimResult = { mineIndex: -1, enemyIndex: -1 };
+  const result: AimResult = { mineIndex: -1, enemyIndex: -1, bossHit: false };
 
   return {
     sync(position: THREE.Vector3, orientation: THREE.Quaternion, state: SimState, input: InputState): void {
@@ -73,18 +74,20 @@ export function createSightline(scene: THREE.Scene, config: SimConfig): Sightlin
 
       let hitMineIndex = input.aimHitMineIndex;
       let hitEnemyIndex = input.aimHitEnemyIndex;
+      let hitBoss = input.aimHitBoss;
       if (input.aimTargetPoint.x === 0 && input.aimTargetPoint.y === 0 && input.aimTargetPoint.z === 0) {
         // No convergence point yet: raycast along forward from the nose.
         dir.x = forward.x;
         dir.y = forward.y;
         dir.z = forward.z;
-        if (!raycastAim(origin, dir, state.mines, state.enemies, config, hit, result)) {
+        if (!raycastAim(origin, dir, state.mines, state.enemies, config, hit, result, state.boss)) {
           line.visible = false;
           highlight.visible = false;
           return;
         }
         hitMineIndex = result.mineIndex;
         hitEnemyIndex = result.enemyIndex;
+        hitBoss = result.bossHit;
       } else {
         hit.x = input.aimTargetPoint.x;
         hit.y = input.aimTargetPoint.y;
@@ -131,6 +134,34 @@ export function createSightline(scene: THREE.Scene, config: SimConfig): Sightlin
           highlight.scale.set(hunterRadius, hunterRadius, hunterRadius);
           highlight.visible = true;
         }
+      } else if (hitBoss && state.boss.active) {
+        // A launched mine hit reports bossHit too: highlight the mine
+        // whose surface the hit point lies on, else the boss sphere.
+        const launchedRadius = config.bossMineRadius * MINE_HIT_RADIUS_SCALE;
+        let bossMine: { x: number; y: number; z: number } | undefined;
+        for (let i = 0; i < state.boss.mines.length; i++) {
+          const mine = state.boss.mines[i];
+          if (!mine || mine.state !== 'launched') continue;
+          const dx = hit.x - mine.position.x;
+          const dy = hit.y - mine.position.y;
+          const dz = hit.z - mine.position.z;
+          if (Math.abs(Math.sqrt(dx * dx + dy * dy + dz * dz) - launchedRadius) < 0.1) {
+            bossMine = mine.position;
+            break;
+          }
+        }
+        lineMaterial.color.setHex(0xff8800);
+        lineMaterial.opacity = 0.85;
+        highlightMaterial.color.setHex(0xff8800);
+        if (bossMine) {
+          highlight.position.set(bossMine.x, bossMine.y, bossMine.z);
+          highlight.scale.set(launchedRadius, launchedRadius, launchedRadius);
+        } else {
+          highlight.position.set(state.boss.position.x, state.boss.position.y, state.boss.position.z);
+          const bossRadius = bossCurrentRadius(state.boss, config);
+          highlight.scale.set(bossRadius, bossRadius, bossRadius);
+        }
+        highlight.visible = true;
       } else {
         lineMaterial.color.setHex(0x00ffff);
         lineMaterial.opacity = 0.3;
