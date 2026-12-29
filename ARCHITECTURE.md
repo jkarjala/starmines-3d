@@ -262,7 +262,11 @@ is `overchargeDurationForCount` = `min(60, 15 + 5 × count)` (1st = 20 s,
 as its denominator. Overcharge fires twin bolts at half
 `fireInterval` (0.25 s base), offset ±0.9 along ship-right, each
 aimed from its own spawn position at `input.aimTargetPoint` so both
-converge on the reticle target (`src/sim/lasers.ts`). Pods persist
+converge on the reticle target (`src/sim/lasers.ts`). Player lasers
+are capped in flight at `maxLasersInFlight` (5) normally and
+`maxOverchargeLasersInFlight` (10) in overcharge (including
+`#debug=dual`); a blocked shot consumes no cooldown, and a twin
+volley spawns only as many bolts as fit under the cap. Pods persist
 across wave clears and keep aging/drifting during the death hold
 (no magnet/collection while dying). Rendered by
 `src/render/pickups.ts` (wireframe octahedron + inner solid, tether

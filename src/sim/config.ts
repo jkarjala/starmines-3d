@@ -47,6 +47,8 @@ export interface SimConfig {
   laserSpeed: number;
   laserLife: number;
   laserPoolSize: number;
+  maxLasersInFlight: number;
+  maxOverchargeLasersInFlight: number;
   minePoolSize: number;
   explosionPoolSize: number;
   mineRadius: number;
@@ -129,6 +131,8 @@ export const DEFAULT_CONFIG: SimConfig = {
   laserSpeed: 90,
   laserLife: 1.2,
   laserPoolSize: 32,
+  maxLasersInFlight: 3,
+  maxOverchargeLasersInFlight: 6,
   minePoolSize: 16,
   explosionPoolSize: 8,
   mineRadius: 1.6,
@@ -189,6 +193,12 @@ export const DEFAULT_CONFIG: SimConfig = {
   },
 };
 
-export function overchargeDurationForCount(config: SimConfig, count: number): number {
-  return Math.min(config.overchargeMaxDuration, config.overchargeDuration + config.overchargeStackIncrement * count);
+export function overchargeDurationForCount(
+  config: SimConfig,
+  count: number,
+): number {
+  return Math.min(
+    config.overchargeMaxDuration,
+    config.overchargeDuration + config.overchargeStackIncrement * count,
+  );
 }

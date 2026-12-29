@@ -69,7 +69,18 @@ export function updateLasers(
   if (!suppressFire && input.firing && state.ship.fireCooldown <= 0) {
     const overcharge = state.overchargeTimer > 0 || dual;
     const interval = overcharge ? config.fireInterval / 2 : config.fireInterval;
-    if (overcharge) {
+    const maxInFlight = overcharge
+      ? config.maxOverchargeLasersInFlight
+      : config.maxLasersInFlight;
+    // Count after the movement/despawn pass above, so shots that expired
+    // or hit the arena this tick free their slot immediately. A blocked
+    // shot leaves fireCooldown at 0 so firing resumes as soon as a slot
+    // frees, without consuming the cooldown.
+    let activeCount = 0;
+    for (let i = 0; i < state.lasers.length; i++) {
+      if (state.lasers[i]?.active) activeCount++;
+    }
+    if (activeCount < maxInFlight && overcharge) {
       // Twin bolts spawn offset along ship-right, but each is aimed
       // from its own spawn position at input.aimTargetPoint, so both
       // converge on the reticle target instead of diverging past it.
@@ -84,6 +95,9 @@ export function updateLasers(
       }
       let spawned = false;
       for (const side of [-1, 1]) {
+        // Twin volley: spawn only as many bolts as fit under the cap,
+        // so a volley at 9 in flight spawns one bolt, not two.
+        if (activeCount >= maxInFlight) break;
         let laser: Laser | undefined;
         for (let i = 0; i < state.lasers.length; i++) {
           const candidate = state.lasers[i];
@@ -103,13 +117,14 @@ export function updateLasers(
         vec3Scale(laser.velocity, state.scratch.ship.tmpVec, config.laserSpeed);
         laser.life = config.laserLife;
         laser.active = true;
+        activeCount++;
         spawned = true;
       }
       if (spawned) {
         state.ship.fireCooldown = interval;
         state.flags.laserFired = true;
       }
-    } else {
+    } else if (activeCount < maxInFlight) {
       for (let i = 0; i < state.lasers.length; i++) {
         const laser = state.lasers[i];
         if (!laser || laser.active) continue;

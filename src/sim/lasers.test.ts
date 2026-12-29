@@ -285,6 +285,94 @@ describe('updateLasers', () => {
     expect(face?.laserFlash).toBe(1);
   });
 
+  // Pre-activate `count` pool slots as stationary shots in the corridor
+  // (x=20 is outside the core, velocity 0 so the movement pass keeps them).
+  function activateLasers(state: ReturnType<typeof createSimState>, count: number): void {
+    for (let i = 0; i < count; i++) {
+      const laser = state.lasers[i];
+      if (!laser) return;
+      laser.active = true;
+      laser.position = { x: 20, y: 0, z: 20 };
+      laser.velocity = { x: 0, y: 0, z: 0 };
+      laser.life = 1;
+    }
+  }
+
+  it('normal mode blocks firing at maxLasersInFlight without consuming cooldown', () => {
+    const state = createSimState(DEFAULT_CONFIG);
+    activateLasers(state, DEFAULT_CONFIG.maxLasersInFlight);
+    const input = createInputState();
+    input.firing = true;
+    updateLasers(state, input, dt, DEFAULT_CONFIG);
+    expect(state.lasers.filter((l) => l.active)).toHaveLength(DEFAULT_CONFIG.maxLasersInFlight);
+    expect(state.ship.fireCooldown).toBe(0);
+    expect(state.flags.laserFired).toBe(false);
+    // Firing resumes as soon as a slot frees.
+    const first = state.lasers[0];
+    if (first) first.active = false;
+    updateLasers(state, input, dt, DEFAULT_CONFIG);
+    expect(state.lasers.filter((l) => l.active)).toHaveLength(DEFAULT_CONFIG.maxLasersInFlight);
+    expect(state.ship.fireCooldown).toBeCloseTo(DEFAULT_CONFIG.fireInterval);
+  });
+
+  it('normal mode fires when one below the cap', () => {
+    const state = createSimState(DEFAULT_CONFIG);
+    activateLasers(state, DEFAULT_CONFIG.maxLasersInFlight - 1);
+    const input = createInputState();
+    input.firing = true;
+    updateLasers(state, input, dt, DEFAULT_CONFIG);
+    expect(state.lasers.filter((l) => l.active)).toHaveLength(DEFAULT_CONFIG.maxLasersInFlight);
+  });
+
+  it('overcharge blocks firing at maxOverchargeLasersInFlight', () => {
+    const state = createSimState(DEFAULT_CONFIG);
+    state.overchargeTimer = DEFAULT_CONFIG.overchargeDuration;
+    activateLasers(state, DEFAULT_CONFIG.maxOverchargeLasersInFlight);
+    const input = createInputState();
+    input.firing = true;
+    input.aimTargetPoint = { x: 0, y: 0, z: -10 };
+    updateLasers(state, input, dt, DEFAULT_CONFIG);
+    expect(state.lasers.filter((l) => l.active)).toHaveLength(DEFAULT_CONFIG.maxOverchargeLasersInFlight);
+    expect(state.ship.fireCooldown).toBe(0);
+    expect(state.flags.laserFired).toBe(false);
+  });
+
+  it('overcharge twin volley spawns only the bolts that fit under the cap', () => {
+    const state = createSimState(DEFAULT_CONFIG);
+    state.overchargeTimer = DEFAULT_CONFIG.overchargeDuration;
+    activateLasers(state, DEFAULT_CONFIG.maxOverchargeLasersInFlight - 1);
+    const input = createInputState();
+    input.firing = true;
+    input.aimTargetPoint = { x: 0, y: 0, z: -10 };
+    updateLasers(state, input, dt, DEFAULT_CONFIG);
+    expect(state.lasers.filter((l) => l.active)).toHaveLength(DEFAULT_CONFIG.maxOverchargeLasersInFlight);
+    expect(state.ship.fireCooldown).toBeCloseTo(DEFAULT_CONFIG.fireInterval / 2);
+  });
+
+  it('overcharge fires a twin volley when two below the cap', () => {
+    const state = createSimState(DEFAULT_CONFIG);
+    state.overchargeTimer = DEFAULT_CONFIG.overchargeDuration;
+    activateLasers(state, DEFAULT_CONFIG.maxOverchargeLasersInFlight - 2);
+    const input = createInputState();
+    input.firing = true;
+    input.aimTargetPoint = { x: 0, y: 0, z: -10 };
+    updateLasers(state, input, dt, DEFAULT_CONFIG);
+    expect(state.lasers.filter((l) => l.active)).toHaveLength(DEFAULT_CONFIG.maxOverchargeLasersInFlight);
+  });
+
+  it('cap follows overcharge state: 6 in flight blocks normal but not overcharge', () => {
+    const state = createSimState(DEFAULT_CONFIG);
+    activateLasers(state, DEFAULT_CONFIG.maxLasersInFlight + 1);
+    const input = createInputState();
+    input.firing = true;
+    input.aimTargetPoint = { x: 0, y: 0, z: -10 };
+    updateLasers(state, input, dt, DEFAULT_CONFIG);
+    expect(state.lasers.filter((l) => l.active)).toHaveLength(DEFAULT_CONFIG.maxLasersInFlight + 1);
+    state.overchargeTimer = DEFAULT_CONFIG.overchargeDuration;
+    updateLasers(state, input, dt, DEFAULT_CONFIG);
+    expect(state.lasers.filter((l) => l.active)).toHaveLength(DEFAULT_CONFIG.maxLasersInFlight + 3);
+  });
+
   it('pool reuse: first inactive slot', () => {
     const state = createSimState(DEFAULT_CONFIG);
     const input = createInputState();
