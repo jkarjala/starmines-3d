@@ -139,7 +139,15 @@ with the inner core blocking line-of-sight to the spawn point
 (`hasLineOfSight` false), so no hunter can charge or lock on at wave
 start; the fallback scans the corridor points for the first satisfying
 the same constraints. Spawn grace (`hunterSpawnGrace` 2.5 s) before
-either kind can attack.
+either kind can attack. Hunters grow in place like mines: `spawnHunters`
+sets `spawnAge = 0` and `enemyCurrentRadius` interpolates linearly from
+`mineGrowStartRadius` (0.1) to the kind's full `radius` over
+`mineGrowDuration` (1.0 s); while growing, `updateEnemies` anchors the
+hunter at its spawn position (no movement, bolts, or grace ticking) and
+resumes behaviour on the crossing tick, with growth frozen while
+`spawnHoldTimer > 0`. Collisions, aim, sightline, bolt spawn offset,
+arena bounce, and render scale all use the current radius, so growing
+hunters are hard to hit and barely lethal.
 Skirmishers (radius 1.4, +300) steer at cruise 14 u/s toward a ring
 point at the mean orbit distance (22 u) from the ship, then charge
 when within `skirmisherFireRange` (45 u) with line of sight
@@ -156,8 +164,8 @@ this tick moves next tick. `updateEnemies` early-returns while
 spent, no score), bolt–ship and ship–hunter (first hit per step,
 shared `damageShip` path, god mode deactivates the hunter/bolt only),
 hunter–mine (mine destroyed, hunter survives), bolt–mine (both
-spent). Aiming (`raycastAim`) tests hunters at exact `enemy.radius`
-and reports `AimResult.enemyIndex`; the HUD reticle turns red and the
+spent). Aiming (`raycastAim`) tests hunters at their current growing
+radius (`enemyCurrentRadius`) and reports `AimResult.enemyIndex`; the HUD reticle turns red and the
 sightline highlights on a hunter hit. Rendered by
 `src/render/enemies.ts` (pooled spiky octahedra, orange skirmishers /
 magenta lancers, magenta bolts), positions/orientations interpolated

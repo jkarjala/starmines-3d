@@ -118,6 +118,22 @@ describe('raycastAim', () => {
     expect(result.mineIndex).toBe(-1);
   });
 
+  it('misses a growing hunter 0.5 u off-axis that would hit at full radius', () => {
+    // spawnAge 0 -> current radius 0.1: a ray 0.5 u off-axis misses,
+    // where a full-size hunter (radius 1.4) would hit.
+    const { hit, out, result } = aim({ x: 0, y: 0, z: 28 }, { x: 0, y: 0, z: -1 }, [], [makeEnemy(0.5, 0, 20, { spawnAge: 0 })]);
+    expect(hit).toBe(true);
+    expect(out).toEqual({ x: 0, y: 0, z: 10 }); // falls through to the core
+    expect(result.enemyIndex).toBe(-1);
+  });
+
+  it('hits a growing hunter dead-centre', () => {
+    const { hit, out, result } = aim({ x: 0, y: 0, z: 28 }, { x: 0, y: 0, z: -1 }, [], [makeEnemy(0, 0, 20, { spawnAge: 0 })]);
+    expect(hit).toBe(true);
+    expect(out.z).toBeCloseTo(20.1); // entry: hunter z 20 + current radius 0.1
+    expect(result.enemyIndex).toBe(0);
+  });
+
   it('nearest of mine and hunter wins', () => {
     const mineFirst = aim({ x: 0, y: 0, z: 28 }, { x: 0, y: 0, z: -1 }, [makeMine(0, 0, 20)], [makeEnemy(0, 0, 15)]);
     expect(mineFirst.result.mineIndex).toBe(0);

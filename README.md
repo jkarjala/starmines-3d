@@ -115,7 +115,8 @@ line of sight, freeze and fire a bolt at you; they appear alone on
 waves 8–11. Magenta Lancers (radius 1.7, +400) drift toward you, lock
 on, then dash straight at your locked position; they appear alone on
 waves 4–7. Waves 12–15 have one of each, and from wave 16 there are
-two of each. Hunters destroy mines
+two of each. Hunters grow in place like mines, starting tiny and
+reaching full size over a second before moving. Hunters destroy mines
 they touch, and their bolts can be shot down. Aiming at a hunter
 turns the reticle red, and a low alarm sounds when one is near.
 

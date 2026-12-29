@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { SimConfig } from '../sim/config';
 import type { SimState } from '../sim/game';
 import type { InputState } from '../sim/input';
+import { enemyCurrentRadius } from '../sim/enemies';
 import { MINE_BOB_AMPLITUDE, MINE_HIT_RADIUS_SCALE, mineCurrentRadius } from '../sim/mines';
 import type { Vec3 } from '../sim/vec3';
 import { raycastAim } from './aim';
@@ -126,7 +127,8 @@ export function createSightline(scene: THREE.Scene, config: SimConfig): Sightlin
           lineMaterial.opacity = 0.85;
           highlightMaterial.color.setHex(hunterColor);
           highlight.position.set(enemy.position.x, enemy.position.y, enemy.position.z);
-          highlight.scale.set(enemy.radius, enemy.radius, enemy.radius);
+          const hunterRadius = enemyCurrentRadius(enemy, config);
+          highlight.scale.set(hunterRadius, hunterRadius, hunterRadius);
           highlight.visible = true;
         }
       } else {

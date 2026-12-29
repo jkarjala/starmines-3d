@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { SimConfig } from '../sim/config';
 import type { SimState } from '../sim/game';
+import { enemyCurrentRadius } from '../sim/enemies';
 
 // Previous-tick poses for render interpolation, snapshotted by main.ts
 // before each sim step (same pattern as the laser renderer).
@@ -130,7 +131,7 @@ export function createEnemyRenderer(scene: THREE.Scene, config: SimConfig): Enem
         group.position.copy(scratchPos);
         group.quaternion.copy(scratchQuat);
         const kindRadius = isSkirmisher ? config.skirmisherRadius : config.lancerRadius;
-        const scale = kindRadius > 0 ? enemy.radius / kindRadius : 1;
+        const scale = kindRadius > 0 ? enemyCurrentRadius(enemy, config) / kindRadius : 1;
         group.scale.set(scale, scale, scale);
       }
       for (let i = 0; i < boltMeshes.length; i++) {

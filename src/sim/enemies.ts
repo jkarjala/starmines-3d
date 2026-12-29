@@ -21,7 +21,8 @@ export interface Enemy {
   timer: number; // remaining charge / lock / dash time
   cooldownTimer: number;
   lockedTarget: Vec3;
-  radius: number;
+  radius: number; // full size: config.skirmisherRadius / config.lancerRadius
+  spawnAge: number; // seconds since spawnHunters; Infinity = fully grown (never spawned / manually placed)
   score: number;
 }
 
@@ -46,6 +47,7 @@ export function createEnemies(poolSize: number): Enemy[] {
       cooldownTimer: 0,
       lockedTarget: { x: 0, y: 0, z: 0 },
       radius: 0,
+      spawnAge: Number.POSITIVE_INFINITY,
       score: 0,
     });
   }
@@ -63,6 +65,18 @@ export function createEnemyBolts(poolSize: number): EnemyBolt[] {
     });
   }
   return bolts;
+}
+
+// Current radius while growing: linear from config.mineGrowStartRadius
+// at spawn to enemy.radius (full size) over config.mineGrowDuration,
+// then full size. Hunters with spawnAge >= duration (including the
+// Infinity sentinel for manually placed hunters) are full size.
+export function enemyCurrentRadius(enemy: Enemy, config: SimConfig): number {
+  if (config.mineGrowDuration <= 0 || enemy.spawnAge >= config.mineGrowDuration) {
+    return enemy.radius;
+  }
+  const t = Math.min(Math.max(enemy.spawnAge / config.mineGrowDuration, 0), 1);
+  return config.mineGrowStartRadius + (enemy.radius - config.mineGrowStartRadius) * t;
 }
 
 const FORWARD: Vec3 = { x: 0, y: 0, z: -1 };
@@ -241,6 +255,7 @@ export function spawnHunters(state: SimState, config: SimConfig): void {
     quatFromUnitVectors(enemy.orientation, FORWARD, dir);
     enemy.kind = kind;
     enemy.radius = radius;
+    enemy.spawnAge = 0;
     enemy.score = kind === 'skirmisher' ? config.skirmisherScore : config.lancerScore;
     enemy.timer = 0;
     enemy.cooldownTimer = config.hunterSpawnGrace;
@@ -411,9 +426,10 @@ function fireSkirmisherBolt(state: SimState, enemy: Enemy, config: SimConfig): v
     const bolt = state.enemyBolts[i];
     if (!bolt || bolt.active) continue;
     quatRotateVec(state.scratch.tmpVec, enemy.orientation, FORWARD);
-    bolt.position.x = enemy.position.x + state.scratch.tmpVec.x * (enemy.radius + 0.5);
-    bolt.position.y = enemy.position.y + state.scratch.tmpVec.y * (enemy.radius + 0.5);
-    bolt.position.z = enemy.position.z + state.scratch.tmpVec.z * (enemy.radius + 0.5);
+    const currentRadius = enemyCurrentRadius(enemy, config);
+    bolt.position.x = enemy.position.x + state.scratch.tmpVec.x * (currentRadius + 0.5);
+    bolt.position.y = enemy.position.y + state.scratch.tmpVec.y * (currentRadius + 0.5);
+    bolt.position.z = enemy.position.z + state.scratch.tmpVec.z * (currentRadius + 0.5);
     state.scratch.tmpVec2.x = state.ship.position.x - bolt.position.x;
     state.scratch.tmpVec2.y = state.ship.position.y - bolt.position.y;
     state.scratch.tmpVec2.z = state.ship.position.z - bolt.position.z;
@@ -476,7 +492,7 @@ function updateSkirmisher(state: SimState, enemy: Enemy, dt: number, config: Sim
   enemy.position.x += enemy.velocity.x * dt;
   enemy.position.y += enemy.velocity.y * dt;
   enemy.position.z += enemy.velocity.z * dt;
-  collideArenaSphere(enemy.position, enemy.velocity, enemy.radius, config.arena, state.faces);
+  collideArenaSphere(enemy.position, enemy.velocity, enemyCurrentRadius(enemy, config), config.arena, state.faces);
   if (vec3LengthSq(enemy.velocity) >= 1e-12) {
     scratch.tmpVec.x = enemy.velocity.x;
     scratch.tmpVec.y = enemy.velocity.y;
@@ -531,7 +547,7 @@ function updateLancer(state: SimState, enemy: Enemy, dt: number, config: SimConf
     enemy.position.x += enemy.velocity.x * dt;
     enemy.position.y += enemy.velocity.y * dt;
     enemy.position.z += enemy.velocity.z * dt;
-    collideArenaSphere(enemy.position, enemy.velocity, enemy.radius, config.arena, state.faces);
+    collideArenaSphere(enemy.position, enemy.velocity, enemyCurrentRadius(enemy, config), config.arena, state.faces);
     if (vec3LengthSq(enemy.velocity) >= 1e-12) {
       scratch.tmpVec.x = enemy.velocity.x;
       scratch.tmpVec.y = enemy.velocity.y;
@@ -558,7 +574,7 @@ function updateLancer(state: SimState, enemy: Enemy, dt: number, config: SimConf
   enemy.position.x += enemy.velocity.x * dt;
   enemy.position.y += enemy.velocity.y * dt;
   enemy.position.z += enemy.velocity.z * dt;
-  collideArenaSphere(enemy.position, enemy.velocity, enemy.radius, config.arena, state.faces);
+  collideArenaSphere(enemy.position, enemy.velocity, enemyCurrentRadius(enemy, config), config.arena, state.faces);
   if (vec3LengthSq(enemy.velocity) >= 1e-12) {
     scratch.tmpVec.x = enemy.velocity.x;
     scratch.tmpVec.y = enemy.velocity.y;
@@ -580,13 +596,19 @@ function updateLancer(state: SimState, enemy: Enemy, dt: number, config: SimConf
 
 // Advance hunters and enemy bolts. Bolts move first so a bolt fired
 // this tick moves next tick. Early-returns while spawnHoldTimer > 0
-// (fanfare hold): timers stay frozen, matching mine growth.
+// (fanfare hold): timers stay frozen, matching mine growth. Growing
+// hunters stay anchored at their spawn position until spawnAge reaches
+// mineGrowDuration; behaviour resumes on the crossing tick.
 export function updateEnemies(state: SimState, dt: number, config: SimConfig): void {
   if (state.spawnHoldTimer > 0) return;
   updateBolts(state, dt, config);
   for (let i = 0; i < state.enemies.length; i++) {
     const enemy = state.enemies[i];
     if (!enemy || !enemy.active) continue;
+    if (enemy.spawnAge < config.mineGrowDuration) {
+      enemy.spawnAge += dt;
+      if (enemy.spawnAge < config.mineGrowDuration) continue;
+    }
     if (enemy.kind === 'skirmisher') {
       updateSkirmisher(state, enemy, dt, config);
     } else {
@@ -615,7 +637,7 @@ export function checkHunterMineCollisions(state: SimState, config: SimConfig): v
       const dx = enemy.position.x - state.scratch.tmpVec.x;
       const dy = enemy.position.y - state.scratch.tmpVec.y;
       const dz = enemy.position.z - state.scratch.tmpVec.z;
-      const r = enemy.radius + mineCurrentRadius(mine, config) * MINE_HIT_RADIUS_SCALE;
+      const r = enemyCurrentRadius(enemy, config) + mineCurrentRadius(mine, config) * MINE_HIT_RADIUS_SCALE;
       if (dx * dx + dy * dy + dz * dz < r * r) {
         mine.active = false;
         recordExplosion(state, 'mine', state.scratch.tmpVec.x, state.scratch.tmpVec.y, state.scratch.tmpVec.z, mine.velocity);
@@ -661,7 +683,8 @@ export function checkLaserHunterCollisions(state: SimState, config: SimConfig): 
       const dx = laser.position.x - enemy.position.x;
       const dy = laser.position.y - enemy.position.y;
       const dz = laser.position.z - enemy.position.z;
-      if (dx * dx + dy * dy + dz * dz < enemy.radius * enemy.radius) {
+      const currentRadius = enemyCurrentRadius(enemy, config);
+      if (dx * dx + dy * dy + dz * dz < currentRadius * currentRadius) {
         laser.active = false;
         laser.life = 0;
         enemy.active = false;
@@ -707,7 +730,7 @@ export function checkShipHunterCollisions(state: SimState, config: SimConfig, go
     const dx = state.ship.position.x - enemy.position.x;
     const dy = state.ship.position.y - enemy.position.y;
     const dz = state.ship.position.z - enemy.position.z;
-    const r = shipRadius + enemy.radius;
+    const r = shipRadius + enemyCurrentRadius(enemy, config);
     if (dx * dx + dy * dy + dz * dz < r * r) {
       enemy.active = false;
       damageShip(state, config, god);

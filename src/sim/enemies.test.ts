@@ -7,6 +7,7 @@ import {
   checkLaserBoltCollisions,
   checkLaserHunterCollisions,
   checkShipHunterCollisions,
+  enemyCurrentRadius,
   hasLineOfSight,
   spawnHunters,
   updateEnemies,
@@ -39,6 +40,7 @@ function placeEnemy(state: SimState, index: number, kind: Enemy['kind'], x: numb
   enemy.timer = 0;
   enemy.cooldownTimer = 0;
   enemy.radius = kind === 'skirmisher' ? DEFAULT_CONFIG.skirmisherRadius : DEFAULT_CONFIG.lancerRadius;
+  enemy.spawnAge = Number.POSITIVE_INFINITY; // fully grown: pool slots may retain 0 from a prior spawnHunters
   enemy.score = kind === 'skirmisher' ? DEFAULT_CONFIG.skirmisherScore : DEFAULT_CONFIG.lancerScore;
   return enemy;
 }
@@ -178,6 +180,76 @@ describe('spawnHunters', () => {
   });
 });
 
+describe('hunter spawn growth', () => {
+  it('spawns hunters at spawnAge 0 with the mine grow start radius', () => {
+    const state = freshState(4);
+    spawnHunters(state, DEFAULT_CONFIG);
+    const enemy = activeEnemies(state)[0]!;
+    expect(enemy.spawnAge).toBe(0);
+    expect(enemy.radius).toBe(DEFAULT_CONFIG.lancerRadius);
+    expect(enemyCurrentRadius(enemy, DEFAULT_CONFIG)).toBe(DEFAULT_CONFIG.mineGrowStartRadius);
+  });
+
+  it('enemyCurrentRadius interpolates linearly and returns full size once grown', () => {
+    const state = freshState(4);
+    const enemy = placeEnemy(state, 0, 'lancer', 0, 0, 20);
+    enemy.spawnAge = 0;
+    expect(enemyCurrentRadius(enemy, DEFAULT_CONFIG)).toBe(DEFAULT_CONFIG.mineGrowStartRadius);
+    enemy.spawnAge = DEFAULT_CONFIG.mineGrowDuration / 2;
+    expect(enemyCurrentRadius(enemy, DEFAULT_CONFIG)).toBeCloseTo(
+      DEFAULT_CONFIG.mineGrowStartRadius + (DEFAULT_CONFIG.lancerRadius - DEFAULT_CONFIG.mineGrowStartRadius) / 2,
+    );
+    enemy.spawnAge = DEFAULT_CONFIG.mineGrowDuration;
+    expect(enemyCurrentRadius(enemy, DEFAULT_CONFIG)).toBe(DEFAULT_CONFIG.lancerRadius);
+    enemy.spawnAge = Number.POSITIVE_INFINITY;
+    expect(enemyCurrentRadius(enemy, DEFAULT_CONFIG)).toBe(DEFAULT_CONFIG.lancerRadius);
+  });
+
+  it('stays anchored and grows linearly over 30 ticks, full size after 60', () => {
+    const state = freshState(4);
+    spawnHunters(state, DEFAULT_CONFIG);
+    const enemy = activeEnemies(state)[0]!;
+    const position = { ...enemy.position };
+    const velocity = { ...enemy.velocity };
+    const stateKind = enemy.state;
+    const cooldownTimer = enemy.cooldownTimer;
+    for (let i = 0; i < 30; i++) updateEnemies(state, dt, DEFAULT_CONFIG);
+    expect(enemy.spawnAge).toBeCloseTo(0.5);
+    expect(enemyCurrentRadius(enemy, DEFAULT_CONFIG)).toBeCloseTo(0.9); // 0.1 + (1.7 - 0.1) * 0.5
+    expect(enemy.position).toEqual(position);
+    expect(enemy.velocity).toEqual(velocity);
+    expect(enemy.state).toBe(stateKind);
+    expect(enemy.cooldownTimer).toBe(cooldownTimer);
+    expect(state.enemyBolts.every((b) => !b.active)).toBe(true);
+    expect(state.flags.enemyBoltFired).toBe(false);
+    for (let i = 0; i < 30; i++) updateEnemies(state, dt, DEFAULT_CONFIG);
+    expect(enemy.spawnAge).toBeGreaterThanOrEqual(DEFAULT_CONFIG.mineGrowDuration);
+    expect(enemyCurrentRadius(enemy, DEFAULT_CONFIG)).toBe(DEFAULT_CONFIG.lancerRadius);
+  });
+
+  it('resumes behaviour on the crossing tick', () => {
+    const state = freshState(4);
+    const enemy = placeEnemy(state, 0, 'skirmisher', 0, 0, 20);
+    enemy.velocity = { x: 0, y: 0, z: 14 };
+    enemy.spawnAge = DEFAULT_CONFIG.mineGrowDuration - dt;
+    updateEnemies(state, dt, DEFAULT_CONFIG);
+    expect(enemy.spawnAge).toBeGreaterThanOrEqual(DEFAULT_CONFIG.mineGrowDuration);
+    // updateSkirmisher ran this tick: in range with clear LOS, so it charges.
+    expect(enemy.state).toBe('charge');
+  });
+
+  it('freezes spawnAge while spawnHoldTimer > 0', () => {
+    const state = freshState(4);
+    spawnHunters(state, DEFAULT_CONFIG);
+    const enemy = activeEnemies(state)[0]!;
+    const position = { ...enemy.position };
+    state.spawnHoldTimer = 1;
+    updateEnemies(state, dt, DEFAULT_CONFIG);
+    expect(enemy.spawnAge).toBe(0);
+    expect(enemy.position).toEqual(position);
+  });
+});
+
 describe('hasLineOfSight', () => {
   const core = DEFAULT_CONFIG.arena.coreHalf;
 
@@ -271,6 +343,29 @@ describe('hunter collisions', () => {
     expect(enemy.active).toBe(false);
     expect(state.score).toBe(DEFAULT_CONFIG.skirmisherScore);
     expect(state.explosions.some((e) => e.active && e.kind === 'hunter')).toBe(true);
+  });
+
+  it('laser misses a growing hunter inside the full radius but outside the current radius', () => {
+    const state = freshState(4);
+    const enemy = placeEnemy(state, 0, 'skirmisher', 0, 0, 20);
+    enemy.spawnAge = 0; // current radius 0.1, full radius 1.4
+    const laser = state.lasers[0]!;
+    laser.active = true;
+    laser.position = { x: 1, y: 0, z: 20 }; // 1 u away: inside full, outside growing
+    checkLaserHunterCollisions(state, DEFAULT_CONFIG);
+    expect(laser.active).toBe(true);
+    expect(enemy.active).toBe(true);
+    expect(state.score).toBe(0);
+  });
+
+  it('growing hunter near the ship does not damage it', () => {
+    const state = freshState(4);
+    const enemy = placeEnemy(state, 0, 'skirmisher', state.ship.position.x + 1.5, state.ship.position.y, state.ship.position.z);
+    enemy.spawnAge = 0; // hit radius 1.2 + 0.1 = 1.3 < 1.5, though full radius would reach
+    checkShipHunterCollisions(state, DEFAULT_CONFIG);
+    expect(enemy.active).toBe(true);
+    expect(state.hull).toBe(DEFAULT_CONFIG.startHull);
+    expect(state.dying).toBe(false);
   });
 
   it('laser destroys an enemy bolt without scoring', () => {

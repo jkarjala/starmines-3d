@@ -1,4 +1,5 @@
 import type { SimConfig } from '../sim/config';
+import { enemyCurrentRadius } from '../sim/enemies';
 import type { Enemy } from '../sim/enemies';
 import { MINE_BOB_AMPLITUDE, MINE_HIT_RADIUS_SCALE, mineCurrentRadius } from '../sim/mines';
 import type { Mine } from '../sim/mines';
@@ -61,13 +62,13 @@ function rayMine(origin: Vec3, dir: Vec3, mine: Mine, config: SimConfig): number
   return t;
 }
 
-// Ray vs hunter sphere at the hunter position with the exact
-// hunter.radius. Returns t, 0 if the origin is inside, or Infinity.
-function rayEnemy(origin: Vec3, dir: Vec3, enemy: Enemy): number {
+// Ray vs hunter sphere at the hunter position with the current
+// (growing) radius. Returns t, 0 if the origin is inside, or Infinity.
+function rayEnemy(origin: Vec3, dir: Vec3, enemy: Enemy, config: SimConfig): number {
   const ocx = origin.x - enemy.position.x;
   const ocy = origin.y - enemy.position.y;
   const ocz = origin.z - enemy.position.z;
-  const r = enemy.radius;
+  const r = enemyCurrentRadius(enemy, config);
   const b = ocx * dir.x + ocy * dir.y + ocz * dir.z;
   const c = ocx * ocx + ocy * ocy + ocz * ocz - r * r;
   const disc = b * b - c;
@@ -128,7 +129,7 @@ export function raycastAim(
   for (let i = 0; i < enemies.length; i++) {
     const enemy = enemies[i];
     if (!enemy || !enemy.active) continue;
-    const t = rayEnemy(origin, dir, enemy);
+    const t = rayEnemy(origin, dir, enemy, config);
     if (t < best) {
       best = t;
       bestEnemy = i;
