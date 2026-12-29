@@ -74,7 +74,7 @@ export function collectPickup(state: SimState, config: SimConfig, pod: Pickup, v
       state.lastPickupFullHullBonus = true;
     }
   } else {
-    state.overchargePickups += 1;
+    if (!viaLaser) state.overchargePickups += 1;
     state.overchargeTimer = overchargeDurationForCount(config, state.overchargePickups);
     state.lastPickupFullHullBonus = false;
     state.score += viaLaser ? Math.floor(config.pickupOverchargeScore / 2) : config.pickupOverchargeScore;

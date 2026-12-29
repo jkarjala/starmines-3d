@@ -183,7 +183,7 @@ describe('collectPickup', () => {
     expect(full.score).toBe(DEFAULT_CONFIG.pickupRepairScore * 2);
   });
 
-  it('laser collection awards half score but grants the full effect', () => {
+  it('laser collection awards half score and activates base overcharge without incrementing', () => {
     const state = createSimState(DEFAULT_CONFIG);
     spawnPickup(state, { x: 20, y: 0, z: 0 }, { x: 0, y: 0, z: 0 }, 'overcharge');
     const pod = state.pickups[0];
@@ -196,7 +196,8 @@ describe('collectPickup', () => {
     expect(laser.active).toBe(false);
     expect(pod.active).toBe(false);
     expect(state.score).toBe(Math.floor(DEFAULT_CONFIG.pickupOverchargeScore / 2));
-    expect(state.overchargeTimer).toBe(overchargeDurationForCount(DEFAULT_CONFIG, 1));
+    expect(state.overchargePickups).toBe(0);
+    expect(state.overchargeTimer).toBe(overchargeDurationForCount(DEFAULT_CONFIG, 0));
     expect(state.flags.pickupViaLaser).toBe(true);
 
     const repairState = createSimState(DEFAULT_CONFIG);
@@ -210,6 +211,49 @@ describe('collectPickup', () => {
     checkLaserPodCollisions(repairState, DEFAULT_CONFIG);
     expect(repairState.score).toBe(Math.floor((DEFAULT_CONFIG.pickupRepairScore * 2) / 2));
     expect(repairState.hull).toBe(DEFAULT_CONFIG.startHull);
+  });
+
+  it('laser collection after a tether pickup refreshes the current total without increasing it', () => {
+    const state = createSimState(DEFAULT_CONFIG);
+    spawnPickup(state, { x: 20, y: 0, z: 0 }, { x: 0, y: 0, z: 0 }, 'overcharge');
+    const tetherPod = state.pickups[0];
+    if (!tetherPod) return;
+    collectPickup(state, DEFAULT_CONFIG, tetherPod, false);
+    expect(state.overchargePickups).toBe(1);
+    expect(state.overchargeTimer).toBe(overchargeDurationForCount(DEFAULT_CONFIG, 1));
+    const scoreBefore = state.score;
+
+    spawnPickup(state, { x: 20, y: 0, z: 0 }, { x: 0, y: 0, z: 0 }, 'overcharge');
+    const laserPod = state.pickups[0];
+    if (!laserPod) return;
+    collectPickup(state, DEFAULT_CONFIG, laserPod, true);
+    expect(state.overchargePickups).toBe(1);
+    expect(state.overchargeTimer).toBe(overchargeDurationForCount(DEFAULT_CONFIG, 1));
+    expect(state.score - scoreBefore).toBe(Math.floor(DEFAULT_CONFIG.pickupOverchargeScore / 2));
+  });
+
+  it('laser collection refreshes an elapsed timer to the current total', () => {
+    const state = createSimState(DEFAULT_CONFIG);
+    state.overchargePickups = 2;
+    state.overchargeTimer = 1;
+    spawnPickup(state, { x: 20, y: 0, z: 0 }, { x: 0, y: 0, z: 0 }, 'overcharge');
+    const pod = state.pickups[0];
+    if (!pod) return;
+    collectPickup(state, DEFAULT_CONFIG, pod, true);
+    expect(state.overchargePickups).toBe(2);
+    expect(state.overchargeTimer).toBe(overchargeDurationForCount(DEFAULT_CONFIG, 2));
+  });
+
+  it('repeated laser collections from count 0 each grant only the base duration', () => {
+    const state = createSimState(DEFAULT_CONFIG);
+    for (let i = 0; i < 2; i++) {
+      spawnPickup(state, { x: 20, y: 0, z: 0 }, { x: 0, y: 0, z: 0 }, 'overcharge');
+      const pod = state.pickups[0];
+      if (!pod) return;
+      collectPickup(state, DEFAULT_CONFIG, pod, true);
+      expect(state.overchargePickups).toBe(0);
+      expect(state.overchargeTimer).toBe(overchargeDurationForCount(DEFAULT_CONFIG, 0));
+    }
   });
 
   it('spawnPickup overwrites the oldest pod when the pool is full', () => {

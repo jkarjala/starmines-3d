@@ -18,6 +18,10 @@ After hunters, the boss integration plan started looping without apparent progre
 section and its tests in a new session, it completed successfully, then in another new session the plan implementation
 completed and the result was as planned. At this time, ~7900 LOC game and ~4500 LOC tests; ~470 kB source size.
 
+With the hunters and boss in place, the code base is large enough that even fairly simple things
+like pickup logic change failed if a plan was not created separately, "code" agent implemented things blindly
+and did some bad choices. Separate Plan produced a nice tidy fix after a few confirming questions.
+
 The game implementation uses [Vite](https://vite.dev/), [TypeScript](https://www.typescriptlang.org/), and [Three.js](https://threejs.org/).
 
 ## Run
@@ -138,9 +142,10 @@ a repair pod restores 1 hull, or at full hull pays double points
 (+1000, or +500 if shot with a laser) and shows
 `BONUS FOR EXTRA REPAIR CELL`. Collecting an overcharge pod grants
 Rapid Twin-Laser Overcharge (+250, or +125 if shot) — twin bolts at
-twice the normal fire rate — stacking permanently for the run:
-`min(60, 15 + 5 × pickups)` seconds (1st = 20 s, 9th+ = 60 s),
-carrying across waves. Ramming a Gold Carrier is just a normal mine
+twice the normal fire rate. Tether (contact) pickups stack the total
+permanently for the run: `min(60, 15 + 5 × pickups)` seconds
+(1st = 20 s, 9th+ = 60 s), carrying across waves; shooting a pod
+re-activates the current total without extending it. Ramming a Gold Carrier is just a normal mine
 hit.
 Destroyed mines burst into particles; a ship hit triggers a large
 explosion at the impact point, the camera holds on it for 1.5 s, and

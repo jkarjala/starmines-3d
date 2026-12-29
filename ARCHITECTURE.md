@@ -254,12 +254,14 @@ only the score-bearing rewards (1000→500 repair at full hull,
 points; at full hull it pays double (`pickupRepairScore` × 2) and sets
 `lastPickupFullHullBonus`, so the HUD shows `BONUS FOR EXTRA REPAIR
 CELL` for the 1.5 s flash window, overriding the overcharge
-countdown/bar. Overcharge stacks permanently for the run:
-`SimState.overchargePickups` increments per collection and the grant
-is `overchargeDurationForCount` = `min(60, 15 + 5 × count)` (1st = 20 s,
-9th+ = 60 s), persisting across waves and death/respawn; only
-`createSimState`/`resetSim` reset it. The HUD bar uses the same helper
-as its denominator. Overcharge fires twin bolts at half
+countdown/bar. Overcharge stacks permanently for the run: only contact/tether
+collection increments `SimState.overchargePickups`; laser collection
+sets the timer to `overchargeDurationForCount` of the current count
+without incrementing it (base 15 s at count 0). The grant is
+`overchargeDurationForCount` = `min(60, 15 + 5 × count)` (1st tether
+pickup = 20 s, 9th+ = 60 s), persisting across waves and
+death/respawn; only `createSimState`/`resetSim` reset it. The HUD bar
+uses the same helper as its denominator. Overcharge fires twin bolts at half
 `fireInterval` (0.25 s base), offset ±0.9 along ship-right, each
 aimed from its own spawn position at `input.aimTargetPoint` so both
 converge on the reticle target (`src/sim/lasers.ts`). Player lasers
