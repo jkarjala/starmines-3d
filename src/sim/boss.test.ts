@@ -79,15 +79,15 @@ describe('bossMineCountForWave', () => {
     }
   });
 
-  it('grows by one per boss wave and caps at bossMaxMines', () => {
-    expect(bossMineCountForWave(4)).toBe(2);
-    expect(bossMineCountForWave(8)).toBe(3);
-    expect(bossMineCountForWave(12)).toBe(4);
-    expect(bossMineCountForWave(16)).toBe(5);
-    expect(bossMineCountForWave(40)).toBe(11);
-    expect(bossMineCountForWave(44)).toBe(12);
-    expect(bossMineCountForWave(60)).toBe(16);
-    expect(bossMineCountForWave(64)).toBe(16);
+  it('follows the wave table and caps at bossMaxMines', () => {
+    expect(bossMineCountForWave(4)).toBe(4);
+    expect(bossMineCountForWave(8)).toBe(6);
+    expect(bossMineCountForWave(12)).toBe(8);
+    expect(bossMineCountForWave(16)).toBe(10);
+    expect(bossMineCountForWave(20)).toBe(12);
+    expect(bossMineCountForWave(24)).toBe(14);
+    expect(bossMineCountForWave(28)).toBe(16);
+    expect(bossMineCountForWave(32)).toBe(16);
     expect(bossMineCountForWave(100)).toBe(16);
   });
 });
@@ -99,7 +99,7 @@ describe('spawnBoss', () => {
     expect(state.boss.mines.every((m) => m.state === 'inactive')).toBe(true);
   });
 
-  it('spawns on the far side of the core with 2 orbiting mines on wave 4', () => {
+  it('spawns on the far side of the core with 4 orbiting mines on wave 4', () => {
     const state = spawnWaveAndBoss(4);
     const boss = state.boss;
     expect(boss.active).toBe(true);
@@ -107,14 +107,29 @@ describe('spawnBoss', () => {
     expect(boss.position).toEqual({ x: 0, y: 0, z: -20 });
     expect(boss.radius).toBe(DEFAULT_CONFIG.bossRadius);
     expect(Math.abs(boss.orbitSpeed)).toBeCloseTo(DEFAULT_CONFIG.bossOrbitSpeed);
-    expect(orbitingMines(state)).toHaveLength(2);
+    expect(orbitingMines(state)).toHaveLength(4);
+    expect(boss.behavior).toBe('standard');
+    expect(boss.initialMineCount).toBe(4);
+    expect(boss.enraged).toBe(false);
+    expect(boss.supplyTimer).toBeCloseTo(DEFAULT_CONFIG.bossSupplyInterval);
+    expect(boss.supplyMineIndex).toBe(-1);
     for (const mine of orbitingMines(state)) {
       expect(dist(mine.position, boss.position)).toBeCloseTo(DEFAULT_CONFIG.bossMineOrbitRadius);
     }
   });
 
-  it('spawns 3 orbiting mines on wave 8', () => {
-    expect(orbitingMines(spawnWaveAndBoss(8))).toHaveLength(3);
+  it('spawns 6 orbiting mines with twinSalvo behavior on wave 8', () => {
+    const state = spawnWaveAndBoss(8);
+    expect(state.boss.behavior).toBe('twinSalvo');
+    expect(state.boss.initialMineCount).toBe(6);
+    expect(orbitingMines(state)).toHaveLength(6);
+  });
+
+  it('spawns 10 orbiting mines with enragedTwinSalvo behavior on wave 16', () => {
+    const state = spawnWaveAndBoss(16);
+    expect(state.boss.behavior).toBe('enragedTwinSalvo');
+    expect(state.boss.initialMineCount).toBe(10);
+    expect(orbitingMines(state)).toHaveLength(10);
   });
 
   it('is deterministic for a given wave seed', () => {
@@ -205,7 +220,7 @@ describe('boss core orbit', () => {
     const before = orbitingMines(state).map((m) => ({ ...m.position }));
     updateBoss(state, dt, DEFAULT_CONFIG);
     const after = orbitingMines(state);
-    expect(after).toHaveLength(2);
+    expect(after).toHaveLength(4);
     for (const mine of after) {
       expect(dist(mine.position, state.boss.position)).toBeCloseTo(DEFAULT_CONFIG.bossMineOrbitRadius);
     }
@@ -221,7 +236,7 @@ describe('laser hits: shrink, expand, launch', () => {
     expect(laser.active).toBe(false);
     expect(state.boss.scalePhase).toBe('shrinking');
     expect(state.boss.scaleTimer).toBeCloseTo(DEFAULT_CONFIG.bossShrinkDuration);
-    expect(orbitingMines(state)).toHaveLength(2);
+    expect(orbitingMines(state)).toHaveLength(4);
   });
 
   it('shrinks linearly to 50% then expands back, launching on expand completion', () => {
@@ -242,7 +257,7 @@ describe('laser hits: shrink, expand, launch', () => {
     expect(state.boss.scalePhase).toBe('idle');
     expect(bossCurrentRadius(state.boss, DEFAULT_CONFIG)).toBeCloseTo(DEFAULT_CONFIG.bossRadius);
     expect(launchedMines(state)).toHaveLength(1);
-    expect(orbitingMines(state)).toHaveLength(1);
+    expect(orbitingMines(state)).toHaveLength(3);
     const launched = launchedMines(state)[0]!;
     expect(length(launched.velocity)).toBeCloseTo(DEFAULT_CONFIG.enemyBoltSpeed);
     expect(launched.life).toBeCloseTo(DEFAULT_CONFIG.bossMineLife - DEFAULT_CONFIG.bossExpandDuration);
@@ -257,7 +272,7 @@ describe('laser hits: shrink, expand, launch', () => {
     expect(laser.active).toBe(false);
     expect(state.boss.scalePhase).toBe('shrinking');
     expect(state.boss.scaleTimer).toBeCloseTo(DEFAULT_CONFIG.bossShrinkDuration);
-    expect(orbitingMines(state)).toHaveLength(2);
+    expect(orbitingMines(state)).toHaveLength(4);
   });
 
   it('hit while growing is consumed with no effect', () => {
@@ -267,7 +282,7 @@ describe('laser hits: shrink, expand, launch', () => {
     expect(laser.active).toBe(false);
     expect(state.boss.active).toBe(true);
     expect(state.boss.scalePhase).toBe('idle');
-    expect(orbitingMines(state)).toHaveLength(2);
+    expect(orbitingMines(state)).toHaveLength(4);
   });
 
   it('final hit with no mines left kills the boss for bossScore', () => {
@@ -341,6 +356,155 @@ describe('launched mines', () => {
     const hitting = launchedMineAt(wall, 39.9, 0, 0, DEFAULT_CONFIG.enemyBoltSpeed, 0, 0);
     updateBoss(wall, dt, DEFAULT_CONFIG);
     expect(hitting.state).toBe('inactive');
+  });
+});
+
+describe('twin salvo and orbit reversal', () => {
+  function runShrinkExpand(state: SimState): void {
+    placeLaser(state, state.boss.position.x, state.boss.position.y, state.boss.position.z);
+    checkLaserBossCollisions(state, DEFAULT_CONFIG);
+    updateBoss(state, DEFAULT_CONFIG.bossShrinkDuration, DEFAULT_CONFIG);
+    updateBoss(state, DEFAULT_CONFIG.bossExpandDuration, DEFAULT_CONFIG);
+  }
+
+  it('launches two mines at ±spread with enemyBoltSpeed on wave 8', () => {
+    const state = grownBoss(8);
+    placeLaser(state, state.boss.position.x, state.boss.position.y, state.boss.position.z);
+    checkLaserBossCollisions(state, DEFAULT_CONFIG);
+    updateBoss(state, DEFAULT_CONFIG.bossShrinkDuration, DEFAULT_CONFIG);
+    expect(state.boss.scalePhase).toBe('expanding');
+    // Co-locate the two mines about to launch so both share the same
+    // base (unspread) direction; updateBoss recomputes orbiting
+    // positions only after advanceScalePhase launches them.
+    const firstTwo = orbitingMines(state).slice(0, 2);
+    for (const mine of firstTwo) mine.position = { x: 0, y: 0, z: 10 };
+    updateBoss(state, DEFAULT_CONFIG.bossExpandDuration, DEFAULT_CONFIG);
+    expect(state.boss.scalePhase).toBe('idle');
+    expect(launchedMines(state)).toHaveLength(2);
+    expect(orbitingMines(state)).toHaveLength(4);
+    const [a, b] = launchedMines(state);
+    expect(length(a!.velocity)).toBeCloseTo(DEFAULT_CONFIG.enemyBoltSpeed);
+    expect(length(b!.velocity)).toBeCloseTo(DEFAULT_CONFIG.enemyBoltSpeed);
+    const angle = Math.acos(Math.max(-1, Math.min(1, dot(a!.velocity, b!.velocity) / (length(a!.velocity) * length(b!.velocity)))));
+    expect(angle).toBeCloseTo(2 * DEFAULT_CONFIG.bossTwinSalvoSpread, 6);
+  });
+
+  it('launches only one mine when only one orbiting mine remains', () => {
+    const state = grownBoss(8);
+    for (const mine of state.boss.mines) if (mine.state === 'orbit' && mine !== orbitingMines(state)[0]) mine.state = 'inactive';
+    expect(orbitingMines(state)).toHaveLength(1);
+    runShrinkExpand(state);
+    expect(launchedMines(state)).toHaveLength(1);
+    expect(orbitingMines(state)).toHaveLength(0);
+  });
+
+  it('flips orbitSpeed sign on a shrink-starting hit for twin behaviors, not standard', () => {
+    const twin = grownBoss(8);
+    const before = twin.boss.orbitSpeed;
+    placeLaser(twin, twin.boss.position.x, twin.boss.position.y, twin.boss.position.z);
+    checkLaserBossCollisions(twin, DEFAULT_CONFIG);
+    expect(twin.boss.orbitSpeed).toBe(-before);
+    expect(Math.abs(twin.boss.orbitSpeed)).toBe(Math.abs(before));
+
+    const standard = grownBoss(4);
+    const standardBefore = standard.boss.orbitSpeed;
+    placeLaser(standard, standard.boss.position.x, standard.boss.position.y, standard.boss.position.z);
+    checkLaserBossCollisions(standard, DEFAULT_CONFIG);
+    expect(standard.boss.orbitSpeed).toBe(standardBefore);
+  });
+});
+
+describe('enrage', () => {
+  function deactivateOrbiting(state: SimState, keep: number): void {
+    const mines = orbitingMines(state);
+    for (let i = keep; i < mines.length; i++) mines[i]!.state = 'inactive';
+  }
+
+  it('enrages once when orbiting mines fall below 50% on wave 12', () => {
+    const state = grownBoss(12);
+    expect(state.boss.behavior).toBe('enraged');
+    expect(orbitingMines(state)).toHaveLength(8);
+    const before = state.boss.orbitSpeed;
+    deactivateOrbiting(state, 5); // 5*2 = 10 >= 8: not below half
+    updateBoss(state, dt, DEFAULT_CONFIG);
+    expect(state.boss.enraged).toBe(false);
+    expect(state.boss.orbitSpeed).toBe(before);
+    deactivateOrbiting(state, 3); // 3*2 = 6 < 8: below half
+    updateBoss(state, dt, DEFAULT_CONFIG);
+    expect(state.boss.enraged).toBe(true);
+    expect(state.boss.orbitSpeed).toBeCloseTo(before * DEFAULT_CONFIG.bossEnrageMultiplier);
+    const enragedSpeed = state.boss.orbitSpeed;
+    updateBoss(state, dt, DEFAULT_CONFIG);
+    expect(state.boss.orbitSpeed).toBe(enragedSpeed); // multiplied once only
+  });
+
+  it('does not enrage for non-enraged behaviors below 50%', () => {
+    const state = grownBoss(8);
+    const before = state.boss.orbitSpeed;
+    deactivateOrbiting(state, 1);
+    updateBoss(state, dt, DEFAULT_CONFIG);
+    expect(state.boss.enraged).toBe(false);
+    expect(state.boss.orbitSpeed).toBe(before);
+  });
+});
+
+describe('supply mine', () => {
+  it('ejects a gold-carrier mine at the supply interval, max one active', () => {
+    const state = grownBoss(4);
+    expect(state.boss.supplyTimer).toBeCloseTo(DEFAULT_CONFIG.bossSupplyInterval);
+    expect(state.mines.every((m) => !m.active)).toBe(true);
+    for (let i = 0; i < DEFAULT_CONFIG.bossSupplyInterval - 1; i++) updateBoss(state, 1, DEFAULT_CONFIG);
+    expect(state.mines.every((m) => !m.active)).toBe(true);
+    updateBoss(state, 1, DEFAULT_CONFIG);
+    const active = state.mines.filter((m) => m.active);
+    expect(active).toHaveLength(1);
+    const supply = active[0]!;
+    expect(state.boss.supplyMineIndex).toBe(state.mines.indexOf(supply));
+    expect(supply.isGoldCarrier).toBe(true);
+    expect(supply.radius).toBe(DEFAULT_CONFIG.goldCarrierRadius);
+    expect(supply.spawnAge).toBe(0);
+    expect(supply.bobAxis).toEqual({ x: 0, y: 1, z: 0 });
+    expect(supply.bobPhase).toBe(0);
+    expect(supply.position).toEqual({ ...state.boss.position });
+    expect(supply.velocity).toEqual({ ...state.boss.velocity });
+    for (let i = 0; i < DEFAULT_CONFIG.bossSupplyInterval; i++) updateBoss(state, 1, DEFAULT_CONFIG);
+    expect(state.mines.filter((m) => m.active)).toHaveLength(1);
+    expect(state.boss.supplyMineIndex).toBe(state.mines.indexOf(supply));
+  });
+
+  it('is frozen during spawnHoldTimer and during growth', () => {
+    const held = spawnWaveAndBoss(4);
+    held.spawnHoldTimer = 1;
+    updateBoss(held, 1, DEFAULT_CONFIG);
+    expect(held.boss.supplyTimer).toBeCloseTo(DEFAULT_CONFIG.bossSupplyInterval);
+    expect(held.mines.every((m) => !m.active)).toBe(true);
+
+    const growing = spawnWaveAndBoss(4);
+    updateBoss(growing, dt, DEFAULT_CONFIG);
+    expect(growing.boss.supplyTimer).toBeCloseTo(DEFAULT_CONFIG.bossSupplyInterval);
+  });
+
+  it('clears the supply mine when the boss dies and self-heals when it is destroyed', () => {
+    const state = grownBoss(4);
+    state.boss.supplyTimer = 0.001;
+    updateBoss(state, dt, DEFAULT_CONFIG);
+    expect(state.boss.supplyMineIndex).toBeGreaterThanOrEqual(0);
+    const supply = state.mines[state.boss.supplyMineIndex]!;
+    expect(supply.active).toBe(true);
+    supply.active = false;
+    updateBoss(state, dt, DEFAULT_CONFIG);
+    expect(state.boss.supplyMineIndex).toBe(-1);
+
+    state.boss.supplyTimer = 0.001;
+    updateBoss(state, dt, DEFAULT_CONFIG);
+    const ejected = state.mines[state.boss.supplyMineIndex]!;
+    expect(ejected.active).toBe(true);
+    for (const mine of state.boss.mines) mine.state = 'inactive';
+    placeLaser(state, state.boss.position.x, state.boss.position.y, state.boss.position.z);
+    checkLaserBossCollisions(state, DEFAULT_CONFIG);
+    expect(state.boss.active).toBe(false);
+    expect(ejected.active).toBe(false);
+    expect(state.boss.supplyMineIndex).toBe(-1);
   });
 });
 

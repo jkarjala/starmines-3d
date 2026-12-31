@@ -31,16 +31,18 @@ describe('createSimState', () => {
     expect(state.enemyBolts.every((b) => !b.active)).toBe(true);
   });
 
-  it('resetSim spawns hunters from wave 4 and none before', () => {
+  it('resetSim spawns hunters from wave 5 and none before or on boss-only waves', () => {
     const state = createSimState(DEFAULT_CONFIG);
     resetSim(state, DEFAULT_CONFIG, 3);
     expect(state.enemies.every((e) => !e.active)).toBe(true);
     resetSim(state, DEFAULT_CONFIG, 4);
+    expect(state.enemies.every((e) => !e.active)).toBe(true);
+    resetSim(state, DEFAULT_CONFIG, 5);
     const active = state.enemies.filter((e) => e.active);
     expect(active).toHaveLength(1);
-    expect(active[0]!.kind).toBe('lancer');
+    expect(active[0]!.kind).toBe('skirmisher');
     resetSim(state, DEFAULT_CONFIG, 16);
-    expect(state.enemies.filter((e) => e.active)).toHaveLength(4);
+    expect(state.enemies.filter((e) => e.active)).toHaveLength(0);
   });
 });
 
@@ -350,7 +352,7 @@ describe('stepSim', () => {
     const state = createSimState(DEFAULT_CONFIG);
     resetSim(state, DEFAULT_CONFIG, 3);
     expect(state.wave).toBe(3);
-    expect(state.mines.filter((m) => m.active).length).toBe(7); // min(4 + 3, 12)
+    expect(state.mines.filter((m) => m.active).length).toBe(8); // getWaveSpec wave 3
     expect(state.spawnHoldTimer).toBe(DEFAULT_CONFIG.fanfareDuration);
   });
 

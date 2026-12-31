@@ -91,6 +91,10 @@ export interface SimConfig {
   bossMineLife: number;
   bossScore: number;
   bossMaxMines: number;
+  bossSupplyInterval: number;
+  bossTwinSalvoSpread: number;
+  bossEnrageMultiplier: number;
+  bossEnrageFraction: number;
   startHull: number;
   deathDelay: number; // seconds the camera holds on the ship explosion before respawn
   spawnPosition: Vec3;
@@ -175,6 +179,10 @@ export const DEFAULT_CONFIG: SimConfig = {
   bossMineLife: 3.5,
   bossScore: 1000,
   bossMaxMines: 16,
+  bossSupplyInterval: 14,
+  bossTwinSalvoSpread: 0.12,
+  bossEnrageMultiplier: 1.6,
+  bossEnrageFraction: 0.5,
   startHull: 3,
   deathDelay: 1.5,
   spawnPosition: { x: 0, y: 0, z: 28 },

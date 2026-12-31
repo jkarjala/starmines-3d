@@ -110,32 +110,47 @@ the exact impact point.
 
 ## Mines, waves, and scoring (Milestone 2)
 
-Each wave spawns `min(4 + wave, 12)` drifting, bobbing mines (radius 1.6) in the
-corridor, at least 15 u from the spawn point. Mines grow in place from radius 0.1 to
-full size over one second before drifting. Destroying a mine with a laser scores
-+100. Hitting a mine costs 1 hull (start: 3) and respawns the ship at the spawn
-point with zero velocity; hull 0 is game over — press Enter to restart. Clearing
-all mines advances to the next wave. Score and wave are displayed as 3D
-text and hull as miniature ship icons (one per hull point) on all six
-inner core walls.
+Wave composition — mine counts, Gold Carriers, hunters, and bosses — is
+defined by a table in `src/sim/waves.ts` (`getWaveSpec`): waves 1–16 are
+hand-authored, and from wave 17 non-boss waves have 12 mines while
+every 4th wave is boss-only (no mines or hunters). Mines (radius 1.6)
+drift and bob in the corridor, at least 15 u from the spawn point.
+Mines grow in place from radius 0.1 to full size over one second before
+drifting. Destroying a mine with a laser scores +100. Hitting a mine
+costs 1 hull (start: 3) and respawns the ship at the spawn point with
+zero velocity; hull 0 is game over — press Enter to restart. Clearing
+all mines, hunters, and the boss advances to the next wave. Score and
+wave are displayed as 3D text and hull as miniature ship icons (one
+per hull point) on all six inner core walls.
 A faint 3D sightline shows the laser path to the first point it will hit
 (a mine or a wall) and highlights a targeted mine.
 
-From wave 4, active hunter enemies join the mines. Orange Skirmishers
-(radius 1.4, +300) orbit the ship and, when within 45 u with a clear
-line of sight, freeze and fire a bolt at you; they appear alone on
-waves 8–11. Magenta Lancers (radius 1.7, +400) drift toward you, lock
-on, then dash straight at your locked position; they appear alone on
-waves 4–7. Waves 12–15 have one of each, and from wave 16 there are
-two of each. Skirmishers are thin discs with a front dome and radial
-rim spikes; lancers are small balls with spikes on their corners.
-Hunters grow in place like mines, starting tiny and
-reaching full size over a second before moving. Hunters destroy mines
-they touch, and their bolts can be shot down. Aiming at a hunter
-turns the reticle red, and a low alarm sounds when one is near.
+Active hunter enemies join from wave 5 (one Tier-1 skirmisher), per
+the wave table above. Orange Skirmishers (radius 1.4, base +300)
+orbit the ship and, when within 45 u with a clear line of sight,
+freeze and fire a bolt at you. Magenta Lancers (radius 1.7,
+base +400) drift toward you, lock on, then dash straight at your
+locked position. Hunters come in three tiers: Tier 1 dies in one
+hit (×1 score), Tier 2 and Tier 3 take two hits (×1.5 / ×2
+score), and only Tier 3 leads its shot or lock at your velocity
+— Tier 3 hunters also get a gold/white core and halo, and Tier-3
+lancers show a dashed gold lock line while locking. Skirmishers
+are thin discs with a front dome and radial rim spikes; lancers
+are small balls with spikes on their corners. Hunters grow in
+place like mines, starting tiny and reaching full size over a
+second before moving. Hunters destroy mines they touch, and their
+bolts can be shot down. Aiming at a hunter turns the reticle red,
+and a low alarm sounds when one is near.
 
-From wave 2, 1–2 mines per wave are gold Gold Carriers (radius 1.9,
-+200). Laser-destroying one drops a pickup pod that drifts for 15 s
+Bosses appear on every 4th wave (4, 8, 12, …), alone with no mines
+or hunters: a sphere orbiting the core with orbiting mines that it
+launches at you when hit. Later bosses launch twin salvos, reverse
+orbit on hits, enrage below half their mines, and eject a
+Gold Carrier supply mine every 14 s.
+
+Gold Carriers (radius 1.9, +200) appear per the wave table: none
+on wave 1 or boss-only waves, exactly one on wave 2, and 1–2 on
+other non-boss waves. Laser-destroying one drops a pickup pod that drifts for 15 s
 and magnet-pulls toward the ship within 13 u. Waves 2–5 always drop
 overcharge pods; from wave 6, 25% drop repair pods instead. Collecting
 a repair pod restores 1 hull, or at full hull pays double points

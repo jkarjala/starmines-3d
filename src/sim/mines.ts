@@ -3,6 +3,7 @@ import type { SimConfig } from './config';
 import type { SimState } from './game';
 import { spawnPickup } from './pickups';
 import { createRng } from './rng';
+import { getWaveSpec } from './waves';
 import type { Rng } from './rng';
 import { vec3Length, vec3Normalize } from './vec3';
 import type { Vec3 } from './vec3';
@@ -108,16 +109,19 @@ export function seedWaveRng(state: SimState, config: SimConfig): void {
   state.rng = createRng(config.initialSeed + Math.imul(state.wave, 0x9e3779b9));
 }
 
-// Wave N: count = min(4 + N, 12). Deactivates every mine first, then
-// activates the first `count` pool slots. Positions are rejection-
-// sampled: inside the outer box shrunk by radius+1, outside the core
-// grown by radius+2, and >=15 u from the spawn point. Drift speed 1-3 u/s,
-// random unit bobAxis, random bobPhase. Uses state.rng. Spawned mines
-// start at spawnAge 0 and grow from mineGrowStartRadius to full size
-// over mineGrowDuration, staying at their spawn position until grown.
+// Wave N: count and gold-carrier range from getWaveSpec(state.wave,
+// config) (0 on boss-only waves, so the placement loop and gold block
+// are skipped). Deactivates every mine first, then activates the first
+// `count` pool slots. Positions are rejection-sampled: inside the
+// outer box shrunk by radius+1, outside the core grown by radius+2,
+// and >=15 u from the spawn point. Drift speed 1-3 u/s, random unit
+// bobAxis, random bobPhase. Uses state.rng. Spawned mines start at
+// spawnAge 0 and grow from mineGrowStartRadius to full size over
+// mineGrowDuration, staying at their spawn position until grown.
 export function spawnWave(state: SimState, config: SimConfig): void {
-  const count = Math.min(4 + state.wave, 12);
-  const radius = state.wave >= config.goldCarrierMinWave ? config.goldCarrierRadius : config.mineRadius;
+  const spec = getWaveSpec(state.wave, config);
+  const count = spec.mineCount;
+  const radius = config.mineRadius;
   const outerX = config.arena.outerHalf.x - radius - 1;
   const outerY = config.arena.outerHalf.y - radius - 1;
   const outerZ = config.arena.outerHalf.z - radius - 1;
@@ -176,9 +180,14 @@ export function spawnWave(state: SimState, config: SimConfig): void {
     mine.isGoldCarrier = false;
   }
 
-  if (state.wave >= config.goldCarrierMinWave) {
+  if (count > 0 && spec.goldCarrierMax > 0) {
     const activated = Math.min(count, state.mines.length);
-    const goldCount = Math.min(1 + (state.rng.next() < 0.5 ? 1 : 0), activated);
+    const goldCount = Math.min(
+      spec.goldCarrierMin === spec.goldCarrierMax
+        ? spec.goldCarrierMin
+        : spec.goldCarrierMin + Math.floor(state.rng.next() * (spec.goldCarrierMax - spec.goldCarrierMin + 1)),
+      activated,
+    );
     const chosen: number[] = [];
     for (let g = 0; g < goldCount; g++) {
       let slot = -1;

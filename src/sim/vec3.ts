@@ -82,3 +82,23 @@ export function vec3Lerp(out: Vec3, a: Vec3, b: Vec3, t: number): void {
   out.y = a.y + (b.y - a.y) * t;
   out.z = a.z + (b.z - a.z) * t;
 }
+
+export function computeLeadTarget(
+  out: Vec3,
+  targetPos: Vec3,
+  targetVel: Vec3,
+  sourcePos: Vec3,
+  projectileSpeed: number,
+): void {
+  if (projectileSpeed <= 0) {
+    vec3Copy(out, targetPos);
+    return;
+  }
+  const dx = targetPos.x - sourcePos.x;
+  const dy = targetPos.y - sourcePos.y;
+  const dz = targetPos.z - sourcePos.z;
+  const t = Math.sqrt(dx * dx + dy * dy + dz * dz) / projectileSpeed;
+  out.x = targetPos.x + targetVel.x * t;
+  out.y = targetPos.y + targetVel.y * t;
+  out.z = targetPos.z + targetVel.z * t;
+}

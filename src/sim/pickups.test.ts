@@ -25,8 +25,8 @@ describe('spawnWave Gold Carriers', () => {
     expect(state.mines.filter((m) => m.active && m.isGoldCarrier)).toHaveLength(0);
   });
 
-  it('waves 2-12 have 1-2 distinct Gold Carriers at goldCarrierRadius', () => {
-    for (let wave = 2; wave <= 12; wave++) {
+  it('non-boss waves 2-15 have 1-2 distinct Gold Carriers at goldCarrierRadius', () => {
+    for (const wave of [2, 3, 5, 6, 7, 9, 10, 11, 13, 14, 15]) {
       for (let seed = 1; seed <= 3; seed++) {
         const state = createSimState(DEFAULT_CONFIG);
         state.rng = createRng(wave * 100 + seed);
@@ -41,6 +41,17 @@ describe('spawnWave Gold Carriers', () => {
           expect(mine.radius).toBe(DEFAULT_CONFIG.mineRadius);
         }
       }
+    }
+  });
+
+  it('boss-only waves 4, 8 and 12 have no Gold Carriers', () => {
+    for (const wave of [4, 8, 12]) {
+      const state = createSimState(DEFAULT_CONFIG);
+      state.rng = createRng(1);
+      state.wave = wave;
+      spawnWave(state, DEFAULT_CONFIG);
+      expect(state.mines.filter((m) => m.active)).toHaveLength(0);
+      expect(state.mines.filter((m) => m.active && m.isGoldCarrier)).toHaveLength(0);
     }
   });
 });

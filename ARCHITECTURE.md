@@ -97,6 +97,49 @@ sinusoidal bob. `spawnWave` rejection-samples positions inside the outer
 box shrunk by radius+1, outside the core grown by radius+2, and ≥15 u
 from the spawn point (`config.spawnPosition`, not the ship's current
 position) (200 attempts, then a deterministic corridor fallback).
+Wave composition is data-driven: `src/sim/waves.ts`
+`getWaveSpec(wave, config = DEFAULT_CONFIG)` returns a pure, RNG-free
+`WaveSpec` (`mineCount`, `goldCarrierMin`/`goldCarrierMax`, `hunters`
+in pool order, `boss: BossSpec | null`, `bossOnly`); `spawnWave`,
+`spawnHunters`, and `spawnBoss` all read it. `getWaveSpec` clamps
+`wave` to `Math.max(1, Math.floor(wave))`, `mineCount` to
+`config.minePoolSize`, hunters to `config.enemyPoolSize`, and
+`boss.mineCount` to `config.bossMaxMines`. Gold-carrier count is
+rolled in `spawnWave` after placement as
+`goldCarrierMin + floor(rng.next() * (max - min + 1))` (no RNG draw
+when `min === max`). Hand-authored waves 1–16 (hunters: skirmishers
+first, then lancers):
+
+| Wave | Mines | Gold | Hunters | Boss |
+|---|---|---|---|---|
+| 1 | 5 | 0 | — | — |
+| 2 | 6 | 1 | — | — |
+| 3 | 8 | 1–2 | — | — |
+| 4 | 0 (boss-only) | 0 | — | 4 mines, `standard` |
+| 5 | 8 | 1–2 | 1× skirmisher T1 | — |
+| 6 | 8 | 1–2 | 1× lancer T1 | — |
+| 7 | 8 | 1–2 | 1× skirmisher T1, 1× lancer T1 | — |
+| 8 | 0 (boss-only) | 0 | — | 6 mines, `twinSalvo` |
+| 9 | 9 | 1–2 | 1× skirmisher T2 | — |
+| 10 | 9 | 1–2 | 1× lancer T2 | — |
+| 11 | 9 | 1–2 | 1× skirmisher T2, 1× lancer T2 | — |
+| 12 | 0 (boss-only) | 0 | — | 8 mines, `enraged` |
+| 13 | 10 | 1–2 | 1× skirmisher T3, 1× lancer T2 | — |
+| 14 | 10 | 1–2 | 1× skirmisher T2, 1× lancer T3 | — |
+| 15 | 10 | 1–2 | 1× skirmisher T3, 1× lancer T3 | — |
+| 16 | 0 (boss-only) | 0 | — | 10 mines, `enragedTwinSalvo` |
+
+Waves 17+: every 4th wave (`wave % 4 === 0`, ≥16) is boss-only with
+no mines or hunters and an `enragedTwinSalvo` boss of
+`min(config.bossMaxMines, 10 + 2 * ((wave - 16) / 4))` mines
+(20: 12, 24: 14, 28+: capped at `bossMaxMines` 16 by default).
+Other 17+ waves have 12 mines, gold 1–2, and hunters by `wave % 4`:
+`%4 === 1` → skirmisher T3, skirmisher T2, lancer T3, lancer T2;
+`%4 === 2` → skirmisher T2, skirmisher T3, lancer T2, lancer T3;
+`%4 === 3` → all Tier 3 (2× skirmisher T3, 2× lancer T3).
+Boss-only waves spawn 0 mines, so `spawnWave`'s placement and gold
+blocks are skipped; the wave still cannot clear until the boss is
+inactive (see Boss).
 Spawned mines grow in place from `mineGrowStartRadius` (0.1) to full
 size (`mineRadius` 1.6) linearly over `mineGrowDuration` (1 s):
 `spawnAge` advances in `updateMines`, which freezes drift/bob/bounce
@@ -111,8 +154,10 @@ spike-tip reach; the current, growing radius while spawning): +100
 score, both deactivate. Ship–mine is sphere–sphere (ship radius +
 visual mine radius) at the same bobbed center: first hit per step
 only, hull −1, mine deactivated, ship respawned; hull ≤ 0 sets
-`gameOver`. When all mines are inactive and
-not game over, `stepSim` advances `wave` and spawns the next wave.
+`gameOver`. When all mines and hunters are inactive, the boss is
+inactive, and not game over, `stepSim` advances `wave` and spawns
+the next wave — so a boss-only wave (0 mines) still requires the
+boss to die.
 `resetSim` respawns the ship and spawns wave 1; `createSimState`
 starts at wave 0 with an inactive pool (the first `stepSim` spawns
 wave 1). Mine placement uses a seeded mulberry32 RNG
@@ -127,10 +172,19 @@ whether reached by playing from the beginning or via `#debug=N`.
 `src/sim/enemies.ts`: pooled active hunters (pool of 4, bolts pool of 16)
 spawned by `spawnHunters` immediately after `spawnWave` at every wave
 spawn site (`resetSim`, `stepSim` wave-advance, `debugAdvanceWave`),
-after `seedWaveRng`, so mine layout/RNG order is unaffected. Counts:
-Lancer 1 alone on waves 4–7; Skirmisher 1 alone on waves 8–11; one
-of each on waves 12–15; 2 of each from wave 16 (skirmishers first in
-pool order). Placement
+after `seedWaveRng`, so mine layout/RNG order is unaffected.
+`spawnHunters` drives counts and kinds from
+`getWaveSpec(state.wave, config).hunters` in spec order
+(skirmishers first, then lancers; see the wave table above), and
+sets each hunter's `tier: HunterTier` (1 | 2 | 3). Scores use
+`TIER_SCORE_MULTIPLIER` (×1 / ×1.5 / ×2, via `Math.round` on the
+base 300 skirmisher / 400 lancer: 300/450/600 and 400/600/800).
+Tier 1 spawns with `coreDestroyed = true`, so the first laser hit
+kills it outright; Tier 2/3 spawn with `coreDestroyed = false` and
+take the two-hit path (first hit destroys the core, second kills).
+Only Tier 3 leads: the skirmisher bolt and the lancer lock target
+use `computeLeadTarget` (`src/sim/vec3.ts`, out-param, zero
+allocation) — see below. Tier 1/2 keep point aim. Placement
 rejection-samples (200 attempts, deterministic corridor fallback)
 inside the outer box shrunk by radius+1, outside the core grown by
 radius+2, ≥15 u from spawn, clear of active mines, on the opposite
@@ -148,22 +202,29 @@ resumes behaviour on the crossing tick, with growth frozen while
 `spawnHoldTimer > 0`. Collisions, aim, sightline, bolt spawn offset,
 arena bounce, and render scale all use the current radius, so growing
 hunters are hard to hit and barely lethal.
-Skirmishers (radius 1.4, +300) steer at cruise 14 u/s toward a ring
+Skirmishers (radius 1.4, base +300) steer at cruise 14 u/s toward a ring
 point at the mean orbit distance (22 u) from the ship, then charge
 when within `skirmisherFireRange` (45 u) with line of sight
 (`hasLineOfSight`: segment vs core AABB at exact `coreHalf`): freeze,
 turn toward the ship for `skirmisherChargeDuration` (0.35 s), and fire
-one bolt at the ship's position at fire instant (no lead). Lancers
-(radius 1.7, +400) drift at 6 u/s toward the ship, then lock (velocity
-zeroed, target frozen) for `lancerLockDuration` (1.0 s) and dash at
-48 u/s for `lancerDashDuration` (2.5 s) through bounces. Enemy bolts
+one bolt. Tier 1/2 aim at the ship's position at fire instant (no
+lead); Tier 3 aims with `computeLeadTarget` from the bolt's spawn
+position, leading by the ship's velocity at `config.enemyBoltSpeed`.
+Lancers (radius 1.7, base +400) drift at 6 u/s toward the ship, then
+lock (velocity zeroed) for `lancerLockDuration` (1.0 s) and dash at
+48 u/s for `lancerDashDuration` (2.5 s) through bounces. On lock
+entry, Tier 1/2 freeze the ship's current position as `lockedTarget`;
+Tier 3 sets it with `computeLeadTarget` from the lancer's position,
+leading by the ship's velocity at `config.lancerDashSpeed`. Enemy bolts
 (60 u/s, 3.5 s life) move before hunters each tick, so a bolt fired
 this tick moves next tick. `updateEnemies` early-returns while
 `spawnHoldTimer > 0` (fanfare hold). Collisions: laser–hunter
-(point-vs-sphere at the current radius, two hits to kill: first hit
-sets `coreDestroyed`, records a `'hunter'` explosion with no score and
-the hunter stays active and fighting; second hit deactivates it and
-awards +score), laser–bolt (both
+(point-vs-sphere at the current radius: Tier 1 spawns
+`coreDestroyed`, so its first hit deactivates it and awards +score
+directly; Tier 2/3 take two hits — first hit sets `coreDestroyed`,
+records a `'hunter'` explosion with no score and the hunter stays
+active and fighting; second hit deactivates it and awards +score),
+laser–bolt (both
 spent, no score), bolt–ship and ship–hunter (first hit per step,
 shared `damageShip` path, god mode deactivates the hunter/bolt only),
 hunter–mine (mine destroyed, hunter survives), bolt–mine (both
@@ -174,8 +235,17 @@ sightline highlights on a hunter hit. Rendered by
 discs with a front dome and 12 rim spikes, magenta lancers as
 half-radius spheres with 8 cube-corner spikes, magenta bolts; the
 core meshes — lancer hull/wireframe, skirmisher dome/dome wireframe —
-are hidden once `coreDestroyed`, leaving rim and spikes visible),
-positions/orientations interpolated
+are hidden once `coreDestroyed`, leaving rim and spikes visible).
+Tier 3 only: a white (`0xffffff`) inner elite core (ball radius ×0.25
+sphere / disc dome-size sphere, visible only while
+`tier === 3 && !coreDestroyed`) plus a gold (`0xffd700`) halo ring
+(`RingGeometry` radius ×1.15 to ×1.35, visible whenever a Tier-3
+hunter is active, so it persists after the first hit); and, for
+Tier-3 lancers in `lock` only, a pooled dashed gold lock line
+(`THREE.LineDashedMaterial`, dash 1 / gap 0.7) from the interpolated
+hunter pose to `enemy.lockedTarget`, refreshed with
+`computeLineDistances()`. Tier 1/2 visuals are unchanged.
+Positions/orientations interpolated
 between sim ticks from previous-tick snapshots in `main.ts`; hunter
 explosions burst 48 particles in `src/render/particles.ts`. Audio:
 hunter explosion params, enemy-bolt shot (`flags.enemyBoltFired`),
@@ -188,7 +258,9 @@ hunter via `nearestEnemyCenter`) in `src/audio/soundMath.ts` /
 pooled) spawned by `spawnBoss` immediately after `spawnHunters` at every
 wave spawn site (`resetSim`, `stepSim` wave-advance, `debugAdvanceWave`),
 after `seedWaveRng`, so mine/hunter layout and RNG order are unaffected.
-It appears only on waves divisible by 4 (4, 8, 12, …), on the far side of
+It appears only on waves divisible by 4 (4, 8, 12, 16, …) — every
+boss wave is boss-only (`getWaveSpec().bossOnly`, 0 mines, 0 hunters),
+on the far side of
 the core cube from the spawn point (`dot(pos, spawnPosition) < 0`), at
 distance `bossCoreOrbitRadius` (22) from the core center. It grows in place
 like mines/hunters: `bossCurrentScale` interpolates linearly from
@@ -202,10 +274,17 @@ or tunnel. The radius must exceed the cube corner distance
 (`coreHalf * sqrt(3)` ≈ 17.32) plus the orbiting-mine extent
 (`bossMineOrbitRadius` 2.5 + `bossMineRadius` 0.5), otherwise the orbit
 passes through the cube near its corners; 22 keeps the boss center at
-least 4.68 from the cube in the worst (body-diagonal) direction. The boss blocks wave clear like hunters (`isWaveClear` requires
-`!state.boss.active`); launched mines do not block (they are projectiles).
-The boss carries `bossMineCountForWave` orbiting mines (2 on wave 4, +1
-per following boss, capped at `bossMaxMines` 16) in a pool of 16
+least 4.68 from the cube in the worst (body-diagonal) direction. The boss blocks wave clear like hunters (the `stepSim` wave-clear
+check requires `!state.boss.active`); launched mines do not block
+(they are projectiles), and a boss-only wave's 0 mines do not clear
+it either. Orbiting-mine count and behavior come from
+`getWaveSpec(state.wave, config).boss` (`bossMineCountForWave`
+delegates to it, capped at `bossMaxMines` 16): wave 4 — 4 mines,
+`standard`; wave 8 — 6, `twinSalvo`; wave 12 — 8, `enraged`;
+wave 16 — 10, `enragedTwinSalvo`; 17+ boss waves (every 4th) —
+`enragedTwinSalvo` with
+`min(config.bossMaxMines, 10 + 2 * ((wave - 16) / 4))` mines.
+The boss carries that many orbiting mines in a pool of 16
 `BossMine`s, each orbiting the boss at `bossMineOrbitRadius` (2.5) in its
 own random plane at 1.2–2.0 rad/s, positioned from the boss age. A laser
 hit on the sphere (point-vs-sphere at `bossCurrentRadius`) starts a
@@ -213,14 +292,29 @@ shrink/expand cycle: shrink linearly to 50% over `bossShrinkDuration`
 (0.1 s), then expand back over `bossExpandDuration` (0.05 s); hits during
 the cycle are consumed with no effect. When the expand completes, the
 first remaining orbiting mine launches at the ship, leading it by its
-current velocity (`shipPos + shipVel * (dist / enemyBoltSpeed)`, distance
+current velocity via `computeLeadTarget` (`src/sim/vec3.ts`, distance
 measured from the mine's actual orbiting position, guarded against
-`enemyBoltSpeed <= 0`). Launched mines fly straight at `enemyBoltSpeed`
+`enemyBoltSpeed <= 0`). Behaviors differ on that launch: `standard`
+and `enraged` launch one mine; `twinSalvo` and `enragedTwinSalvo`
+launch two at `±config.bossTwinSalvoSpread` (0.12 rad), the second
+only if another orbiting mine remains. On a twin behavior, each laser
+hit that starts a shrink flips `boss.orbitSpeed`'s sign (magnitude
+preserved). On `enraged`/`enragedTwinSalvo`, once the orbiting count
+first falls below 50% of the initial count
+(`orbiting * 2 < initialMineCount`), `orbitSpeed` is multiplied by
+`config.bossEnrageMultiplier` (1.6) once (`enraged` flag). Launched
+mines fly straight at `enemyBoltSpeed`
 (60), do not bounce, and deactivate on arena hit or `bossMineLife`
 (3.5 s) expiry; they damage the ship on contact (hit radius
 `bossMineRadius * MINE_HIT_RADIUS_SCALE`, 1.25) via the shared
 `damageShip` path. A laser hit on a launched mine deactivates both with
-no score. When a laser hit lands with no orbiting mines left, the boss
+no score. Supply: after growth (frozen during `spawnHoldTimer` and
+growth, like orbiting/enrage), every `config.bossSupplyInterval`
+(14 s, from `spec.boss.supplyInterval`) the boss ejects one
+gold-carrier mine from its position with its velocity into the
+`state.mines` pool (max 1 active supply mine, tracked by
+`supplyMineIndex`); killing it clears the slot, and `deactivateBoss`
+auto-deactivates it on boss death. When a laser hit lands with no orbiting mines left, the boss
 dies: it deactivates, records a `'boss'` explosion at its position with
 its velocity, and awards `bossScore` (1000) — the only boss score.
 Aiming (`raycastAim`) tests the boss sphere at `bossCurrentRadius` and
@@ -235,8 +329,10 @@ ship's speed/life ranges in `src/render/particles.ts`, and
 `explosionParams('boss')` uses the ship's audio params.
 
 ## Gold Carriers & pickup pods
-From wave 2, `spawnWave` marks 1–2 distinct activated mines as Gold
-Carriers (`isGoldCarrier`, radius `goldCarrierRadius` 1.9, +200 on a
+`spawnWave` marks a distinct set of activated mines as Gold
+Carriers per `getWaveSpec`'s gold range — 0 on wave 1 and on
+boss-only waves, exactly 1 on wave 2, 1–2 on other non-boss waves
+(`isGoldCarrier`, radius `goldCarrierRadius` 1.9, +200 on a
 laser kill). A laser kill — only, never a ship ram — drops a Pickup
 Pod (`src/sim/pickups.ts`, pooled, 8 slots) at the mine's bobbed
 center with the mine's drift velocity; the reward is rolled at spawn

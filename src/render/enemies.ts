@@ -28,6 +28,8 @@ export interface EnemyRenderer {
 const SKIRMISHER_COLOR = 0xff8800;
 const LANCER_COLOR = 0xff00ff;
 const BOLT_COLOR = 0xff44ff;
+const ELITE_CORE_COLOR = 0xffffff;
+const ELITE_HALO_COLOR = 0xffd700;
 
 // Pooled hunter wireframes, built at each kind's radius (groups are
 // scaled by enemyCurrentRadius / kindRadius in sync, so spawn growth
@@ -98,16 +100,43 @@ export function createEnemyRenderer(scene: THREE.Scene, config: SimConfig): Enem
     }
   }
 
+  function makeEliteCoreMaterial(): THREE.MeshBasicMaterial {
+    return new THREE.MeshBasicMaterial({
+      color: ELITE_CORE_COLOR, transparent: true, opacity: 0.95, depthWrite: false,
+    });
+  }
+
+  function makeHaloMaterial(): THREE.MeshBasicMaterial {
+    return new THREE.MeshBasicMaterial({
+      color: ELITE_HALO_COLOR,
+      transparent: true,
+      opacity: 0.85,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+  }
+
+  function makeHaloGeometry(radius: number): THREE.RingGeometry {
+    return new THREE.RingGeometry(radius * 1.15, radius * 1.35, 48);
+  }
+
   interface HunterGroup {
     group: THREE.Group;
     coreMeshes: THREE.Object3D[];
+    eliteCore: THREE.Mesh | null;
+    halo: THREE.Mesh | null;
   }
 
   function buildBallGroups(color: number, radius: number): HunterGroup[] {
     const hullMaterial = makeHullMaterial();
     const wireframeMaterial = makeWireframeMaterial(color);
     const spikeMaterial = makeSpikeMaterial(color);
+    const eliteCoreMaterial = makeEliteCoreMaterial();
+    const haloMaterial = makeHaloMaterial();
     const hullGeometry = new THREE.SphereGeometry(radius * 0.5, 24, 18);
+    const eliteCoreGeometry = new THREE.SphereGeometry(radius * 0.25, 24, 18);
+    const haloGeometry = makeHaloGeometry(radius);
     const spikeGeometry = makeSpikeGeometry(radius);
     const dirs: (readonly [number, number, number])[] = [];
     for (const sx of [-1, 1]) {
@@ -127,9 +156,17 @@ export function createEnemyRenderer(scene: THREE.Scene, config: SimConfig): Enem
       wireframe.renderOrder = 1;
       group.add(wireframe);
       addSpikes(group, spikeGeometry, spikeMaterial, spikeQuats);
+      const eliteCore = new THREE.Mesh(eliteCoreGeometry, eliteCoreMaterial);
+      eliteCore.renderOrder = 2;
+      eliteCore.visible = false;
+      group.add(eliteCore);
+      const halo = new THREE.Mesh(haloGeometry, haloMaterial);
+      halo.renderOrder = 2;
+      halo.visible = false;
+      group.add(halo);
       group.visible = false;
       scene.add(group);
-      groups.push({ group, coreMeshes: [hull, wireframe] });
+      groups.push({ group, coreMeshes: [hull, wireframe], eliteCore, halo });
     }
     return groups;
   }
@@ -139,6 +176,9 @@ export function createEnemyRenderer(scene: THREE.Scene, config: SimConfig): Enem
     const edgeMaterial = makeEdgeMaterial(color);
     const wireframeMaterial = makeWireframeMaterial(color);
     const spikeMaterial = makeSpikeMaterial(color);
+    const eliteCoreMaterial = makeEliteCoreMaterial();
+    const haloMaterial = makeHaloMaterial();
+    const haloGeometry = makeHaloGeometry(radius);
     // Disc/dome proportions from the L3 test-page shape (thickness 0.3,
     // dome radius 0.8 at radius 1.7), scaled to the kind's radius.
     const discThickness = (radius * 0.3) / 1.7;
@@ -174,15 +214,52 @@ export function createEnemyRenderer(scene: THREE.Scene, config: SimConfig): Enem
       domeWireframe.renderOrder = 1;
       group.add(domeWireframe);
       addSpikes(group, spikeGeometry, spikeMaterial, spikeQuats);
+      const eliteCore = new THREE.Mesh(domeGeometry, eliteCoreMaterial);
+      eliteCore.position.z = -discThickness / 2;
+      eliteCore.renderOrder = 2;
+      eliteCore.visible = false;
+      group.add(eliteCore);
+      const halo = new THREE.Mesh(haloGeometry, haloMaterial);
+      halo.renderOrder = 2;
+      halo.visible = false;
+      group.add(halo);
       group.visible = false;
       scene.add(group);
-      groups.push({ group, coreMeshes: [dome, domeWireframe] });
+      groups.push({ group, coreMeshes: [dome, domeWireframe], eliteCore, halo });
     }
     return groups;
   }
 
   const skirmisherGroups = buildDiscGroups(SKIRMISHER_COLOR, config.skirmisherRadius);
   const lancerGroups = buildBallGroups(LANCER_COLOR, config.lancerRadius);
+
+  interface LancerLockLine {
+    line: THREE.Line;
+    positions: Float32Array;
+    attribute: THREE.BufferAttribute;
+  }
+
+  const lockLineMaterial = new THREE.LineDashedMaterial({
+    color: ELITE_HALO_COLOR,
+    dashSize: 1,
+    gapSize: 0.7,
+    transparent: true,
+    opacity: 0.9,
+    depthWrite: false,
+  });
+  const lockLines: LancerLockLine[] = [];
+  for (let i = 0; i < lancerGroups.length; i++) {
+    const positions = new Float32Array(6);
+    const attribute = new THREE.BufferAttribute(positions, 3);
+    attribute.setUsage(THREE.DynamicDrawUsage);
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', attribute);
+    const line = new THREE.Line(geometry, lockLineMaterial);
+    line.visible = false;
+    line.frustumCulled = false;
+    scene.add(line);
+    lockLines.push({ line, positions, attribute });
+  }
 
   const boltGeometry = new THREE.BoxGeometry(0.14, 0.14, 1.2);
   const boltMaterial = new THREE.MeshBasicMaterial({ color: BOLT_COLOR });
@@ -210,6 +287,8 @@ export function createEnemyRenderer(scene: THREE.Scene, config: SimConfig): Enem
         const enemy = state.enemies[i];
         if (!skirmisherEntry || !lancerEntry || !enemy) continue;
         const isSkirmisher = enemy.kind === 'skirmisher';
+        const lockLineEntry = lockLines[i];
+        if (lockLineEntry) lockLineEntry.line.visible = false;
         skirmisherEntry.group.visible = enemy.active && isSkirmisher;
         lancerEntry.group.visible = enemy.active && !isSkirmisher;
         if (!enemy.active) continue;
@@ -237,6 +316,24 @@ export function createEnemyRenderer(scene: THREE.Scene, config: SimConfig): Enem
         group.scale.set(scale, scale, scale);
         for (const coreMesh of entry.coreMeshes) {
           coreMesh.visible = !enemy.coreDestroyed;
+        }
+        if (entry.eliteCore) {
+          entry.eliteCore.visible = enemy.tier === 3 && !enemy.coreDestroyed;
+        }
+        if (entry.halo) {
+          entry.halo.visible = enemy.tier === 3;
+        }
+        if (lockLineEntry && !isSkirmisher && enemy.tier === 3 && enemy.state === 'lock') {
+          const positions = lockLineEntry.positions;
+          positions[0] = scratchPos.x;
+          positions[1] = scratchPos.y;
+          positions[2] = scratchPos.z;
+          positions[3] = enemy.lockedTarget.x;
+          positions[4] = enemy.lockedTarget.y;
+          positions[5] = enemy.lockedTarget.z;
+          lockLineEntry.attribute.needsUpdate = true;
+          lockLineEntry.line.computeLineDistances();
+          lockLineEntry.line.visible = true;
         }
       }
       for (let i = 0; i < boltMeshes.length; i++) {

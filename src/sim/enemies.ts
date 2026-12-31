@@ -5,15 +5,19 @@ import { damageShip, MINE_BOB_AMPLITUDE, MINE_HIT_RADIUS_SCALE, mineCurrentRadiu
 import type { Mine } from './mines';
 import { quatFromUnitVectors, quatIdentity, quatMultiply, quatRotateVec, quatSlerp } from './quat';
 import type { Quat } from './quat';
-import { vec3Cross, vec3Dot, vec3Length, vec3LengthSq, vec3Normalize, vec3Scale, vec3Sub } from './vec3';
+import { computeLeadTarget, vec3Cross, vec3Dot, vec3Length, vec3LengthSq, vec3Normalize, vec3Scale, vec3Sub } from './vec3';
 import type { Vec3 } from './vec3';
+import { getWaveSpec, TIER_SCORE_MULTIPLIER } from './waves';
+import type { HunterKind, HunterTier } from './waves';
 
-export type EnemyKind = 'skirmisher' | 'lancer';
+export type { HunterKind, HunterTier } from './waves';
+export type EnemyKind = HunterKind;
 export type EnemyStateKind = 'orbit' | 'charge' | 'drift' | 'lock' | 'dash';
 
 export interface Enemy {
   active: boolean;
   kind: EnemyKind;
+  tier: HunterTier;
   position: Vec3;
   velocity: Vec3;
   orientation: Quat;
@@ -40,6 +44,7 @@ export function createEnemies(poolSize: number): Enemy[] {
     enemies.push({
       active: false,
       kind: 'skirmisher',
+      tier: 1,
       position: { x: 0, y: 0, z: 0 },
       velocity: { x: 0, y: 0, z: 0 },
       orientation: { x: 0, y: 0, z: 0, w: 1 },
@@ -119,21 +124,6 @@ function randomUnit(out: Vec3, state: SimState): void {
   out.z = 0;
 }
 
-function hunterCount(kind: EnemyKind, wave: number): number {
-  if (kind === 'skirmisher') {
-    // Orange: alone on waves 8-11, one of each on 12-15, 2 from wave 16.
-    if (wave >= 16) return 2;
-    if (wave >= 8) return 1;
-    return 0;
-  }
-  // Magenta: alone on waves 4-7, absent on 8-11, one of each on
-  // 12-15, 2 from wave 16.
-  if (wave >= 16) return 2;
-  if (wave >= 12) return 1;
-  if (wave >= 4 && wave < 8) return 1;
-  return 0;
-}
-
 // Spawn hunters for the current wave. Deactivates every enemy and
 // enemy bolt first, then activates skirmishers then lancers in pool
 // order. Positions are rejection-sampled (200 attempts) inside the
@@ -159,14 +149,16 @@ export function spawnHunters(state: SimState, config: SimConfig): void {
     }
   }
 
-  const skirmishers = hunterCount('skirmisher', state.wave);
-  const lancers = hunterCount('lancer', state.wave);
-  const total = skirmishers + lancers;
+  const spec = getWaveSpec(state.wave, config);
+  const total = spec.hunters.length;
 
   const dir: Vec3 = { x: 0, y: 0, z: 0 };
   const candidate: Vec3 = { x: 0, y: 0, z: 0 };
   for (let slot = 0; slot < total && slot < state.enemies.length; slot++) {
-    const kind: EnemyKind = slot < skirmishers ? 'skirmisher' : 'lancer';
+    const hunterSpec = spec.hunters[slot];
+    if (!hunterSpec) continue;
+    const kind: EnemyKind = hunterSpec.kind;
+    const tier = hunterSpec.tier;
     const enemy = state.enemies[slot];
     if (!enemy) continue;
     const radius = kind === 'skirmisher' ? config.skirmisherRadius : config.lancerRadius;
@@ -256,10 +248,11 @@ export function spawnHunters(state: SimState, config: SimConfig): void {
     }
     quatFromUnitVectors(enemy.orientation, FORWARD, dir);
     enemy.kind = kind;
+    enemy.tier = tier;
     enemy.radius = radius;
     enemy.spawnAge = 0;
-    enemy.score = kind === 'skirmisher' ? config.skirmisherScore : config.lancerScore;
-    enemy.coreDestroyed = false;
+    enemy.score = Math.round((kind === 'skirmisher' ? config.skirmisherScore : config.lancerScore) * TIER_SCORE_MULTIPLIER[tier]);
+    enemy.coreDestroyed = tier === 1;
     enemy.timer = 0;
     enemy.cooldownTimer = config.hunterSpawnGrace;
     enemy.lockedTarget.x = 0;
@@ -433,9 +426,16 @@ function fireSkirmisherBolt(state: SimState, enemy: Enemy, config: SimConfig): v
     bolt.position.x = enemy.position.x + state.scratch.tmpVec.x * (currentRadius + 0.5);
     bolt.position.y = enemy.position.y + state.scratch.tmpVec.y * (currentRadius + 0.5);
     bolt.position.z = enemy.position.z + state.scratch.tmpVec.z * (currentRadius + 0.5);
-    state.scratch.tmpVec2.x = state.ship.position.x - bolt.position.x;
-    state.scratch.tmpVec2.y = state.ship.position.y - bolt.position.y;
-    state.scratch.tmpVec2.z = state.ship.position.z - bolt.position.z;
+    if (enemy.tier === 3) {
+      computeLeadTarget(state.scratch.tmpVec3, state.ship.position, state.ship.velocity, bolt.position, config.enemyBoltSpeed);
+      state.scratch.tmpVec2.x = state.scratch.tmpVec3.x - bolt.position.x;
+      state.scratch.tmpVec2.y = state.scratch.tmpVec3.y - bolt.position.y;
+      state.scratch.tmpVec2.z = state.scratch.tmpVec3.z - bolt.position.z;
+    } else {
+      state.scratch.tmpVec2.x = state.ship.position.x - bolt.position.x;
+      state.scratch.tmpVec2.y = state.ship.position.y - bolt.position.y;
+      state.scratch.tmpVec2.z = state.ship.position.z - bolt.position.z;
+    }
     if (!vec3Normalize(state.scratch.tmpVec2, state.scratch.tmpVec2)) {
       vec3Scale(state.scratch.tmpVec2, state.scratch.tmpVec, 1);
     }
@@ -588,9 +588,13 @@ function updateLancer(state: SimState, enemy: Enemy, dt: number, config: SimConf
   if (!state.dying && enemy.cooldownTimer <= 0) {
     enemy.state = 'lock';
     enemy.timer = config.lancerLockDuration;
-    enemy.lockedTarget.x = state.ship.position.x;
-    enemy.lockedTarget.y = state.ship.position.y;
-    enemy.lockedTarget.z = state.ship.position.z;
+    if (enemy.tier === 3) {
+      computeLeadTarget(enemy.lockedTarget, state.ship.position, state.ship.velocity, enemy.position, config.lancerDashSpeed);
+    } else {
+      enemy.lockedTarget.x = state.ship.position.x;
+      enemy.lockedTarget.y = state.ship.position.y;
+      enemy.lockedTarget.z = state.ship.position.z;
+    }
     enemy.velocity.x = 0;
     enemy.velocity.y = 0;
     enemy.velocity.z = 0;

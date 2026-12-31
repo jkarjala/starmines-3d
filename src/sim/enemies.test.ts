@@ -29,10 +29,11 @@ function activeEnemies(state: SimState): Enemy[] {
   return state.enemies.filter((e) => e.active);
 }
 
-function placeEnemy(state: SimState, index: number, kind: Enemy['kind'], x: number, y: number, z: number): Enemy {
+function placeEnemy(state: SimState, index: number, kind: Enemy['kind'], x: number, y: number, z: number, tier: Enemy['tier'] = 2): Enemy {
   const enemy = state.enemies[index]!;
   enemy.active = true;
   enemy.kind = kind;
+  enemy.tier = tier;
   enemy.position = { x, y, z };
   enemy.velocity = { x: 0, y: 0, z: 0 };
   enemy.orientation = { x: 0, y: 0, z: 0, w: 1 };
@@ -41,62 +42,80 @@ function placeEnemy(state: SimState, index: number, kind: Enemy['kind'], x: numb
   enemy.cooldownTimer = 0;
   enemy.radius = kind === 'skirmisher' ? DEFAULT_CONFIG.skirmisherRadius : DEFAULT_CONFIG.lancerRadius;
   enemy.spawnAge = Number.POSITIVE_INFINITY; // fully grown: pool slots may retain 0 from a prior spawnHunters
-  enemy.score = kind === 'skirmisher' ? DEFAULT_CONFIG.skirmisherScore : DEFAULT_CONFIG.lancerScore;
-  enemy.coreDestroyed = false;
+  const multiplier = tier === 1 ? 1 : tier === 2 ? 1.5 : 2;
+  enemy.score = Math.round((kind === 'skirmisher' ? DEFAULT_CONFIG.skirmisherScore : DEFAULT_CONFIG.lancerScore) * multiplier);
+  enemy.coreDestroyed = tier === 1;
   return enemy;
 }
 
 describe('spawnHunters', () => {
-  it('spawns no hunters before wave 4', () => {
-    const state = freshState(3);
-    spawnHunters(state, DEFAULT_CONFIG);
-    expect(activeEnemies(state)).toHaveLength(0);
-  });
-
-  it('spawns one magenta lancer alone on waves 4-7', () => {
-    for (const wave of [4, 5, 7]) {
+  it('spawns no hunters before wave 5 or on boss-only waves', () => {
+    for (const wave of [1, 3, 4, 8, 12, 16, 20]) {
       const state = freshState(wave);
       spawnHunters(state, DEFAULT_CONFIG);
-      const active = activeEnemies(state);
-      expect(active).toHaveLength(1);
-      expect(active[0]!.kind).toBe('lancer');
-      expect(active[0]!.radius).toBe(DEFAULT_CONFIG.lancerRadius);
-      expect(active[0]!.score).toBe(DEFAULT_CONFIG.lancerScore);
+      expect(activeEnemies(state)).toHaveLength(0);
     }
   });
 
-  it('spawns one orange skirmisher alone on waves 8-11', () => {
-    for (const wave of [8, 9, 11]) {
+  it('spawns Tier-1 hunters alone on waves 5 and 6, one of each on wave 7', () => {
+    const cases: { wave: number; kinds: Enemy['kind'][]; tiers: number[]; scores: number[] }[] = [
+      { wave: 5, kinds: ['skirmisher'], tiers: [1], scores: [DEFAULT_CONFIG.skirmisherScore] },
+      { wave: 6, kinds: ['lancer'], tiers: [1], scores: [DEFAULT_CONFIG.lancerScore] },
+      { wave: 7, kinds: ['skirmisher', 'lancer'], tiers: [1, 1], scores: [DEFAULT_CONFIG.skirmisherScore, DEFAULT_CONFIG.lancerScore] },
+    ];
+    for (const { wave, kinds, tiers, scores } of cases) {
       const state = freshState(wave);
       spawnHunters(state, DEFAULT_CONFIG);
       const active = activeEnemies(state);
-      expect(active).toHaveLength(1);
-      expect(active[0]!.kind).toBe('skirmisher');
-      expect(active[0]!.radius).toBe(DEFAULT_CONFIG.skirmisherRadius);
-      expect(active[0]!.score).toBe(DEFAULT_CONFIG.skirmisherScore);
+      expect(active.map((e) => e.kind)).toEqual(kinds);
+      expect(active.map((e) => e.tier)).toEqual(tiers);
+      expect(active.map((e) => e.score)).toEqual(scores);
+      for (const enemy of active) {
+        expect(enemy.coreDestroyed).toBe(true);
+        expect(enemy.radius).toBe(enemy.kind === 'skirmisher' ? DEFAULT_CONFIG.skirmisherRadius : DEFAULT_CONFIG.lancerRadius);
+      }
     }
   });
 
-  it('spawns one of each on waves 12-15 and two of each from wave 16', () => {
-    for (const wave of [12, 13, 15]) {
-      const state = freshState(wave);
-      spawnHunters(state, DEFAULT_CONFIG);
-      expect(activeEnemies(state).map((e) => e.kind)).toEqual(['skirmisher', 'lancer']);
-    }
-    for (const wave of [16, 20]) {
+  it('spawns Tier-2 hunters alone on waves 9 and 10, one of each on wave 11', () => {
+    const cases: { wave: number; kinds: Enemy['kind'][]; scores: number[] }[] = [
+      { wave: 9, kinds: ['skirmisher'], scores: [450] },
+      { wave: 10, kinds: ['lancer'], scores: [600] },
+      { wave: 11, kinds: ['skirmisher', 'lancer'], scores: [450, 600] },
+    ];
+    for (const { wave, kinds, scores } of cases) {
       const state = freshState(wave);
       spawnHunters(state, DEFAULT_CONFIG);
       const active = activeEnemies(state);
-      expect(active.map((e) => e.kind)).toEqual(['skirmisher', 'skirmisher', 'lancer', 'lancer']);
-      expect(active[0]!.radius).toBe(DEFAULT_CONFIG.skirmisherRadius);
-      expect(active[0]!.score).toBe(DEFAULT_CONFIG.skirmisherScore);
-      expect(active[2]!.radius).toBe(DEFAULT_CONFIG.lancerRadius);
-      expect(active[2]!.score).toBe(DEFAULT_CONFIG.lancerScore);
+      expect(active.map((e) => e.kind)).toEqual(kinds);
+      expect(active.map((e) => e.tier)).toEqual(kinds.map(() => 2));
+      expect(active.map((e) => e.score)).toEqual(scores);
+      for (const enemy of active) expect(enemy.coreDestroyed).toBe(false);
+    }
+  });
+
+  it('spawns mixed Tier-3/Tier-2 hunters on waves 13-15 and four hunters on 17+', () => {
+    const cases: { wave: number; kinds: Enemy['kind'][]; tiers: number[]; scores: number[] }[] = [
+      { wave: 13, kinds: ['skirmisher', 'lancer'], tiers: [3, 2], scores: [600, 600] },
+      { wave: 14, kinds: ['skirmisher', 'lancer'], tiers: [2, 3], scores: [450, 800] },
+      { wave: 15, kinds: ['skirmisher', 'lancer'], tiers: [3, 3], scores: [600, 800] },
+      { wave: 17, kinds: ['skirmisher', 'skirmisher', 'lancer', 'lancer'], tiers: [3, 2, 3, 2], scores: [600, 450, 800, 600] },
+      { wave: 18, kinds: ['skirmisher', 'skirmisher', 'lancer', 'lancer'], tiers: [2, 3, 2, 3], scores: [450, 600, 600, 800] },
+      { wave: 19, kinds: ['skirmisher', 'skirmisher', 'lancer', 'lancer'], tiers: [3, 3, 3, 3], scores: [600, 600, 800, 800] },
+    ];
+    for (const { wave, kinds, tiers, scores } of cases) {
+      const state = freshState(wave);
+      spawnHunters(state, DEFAULT_CONFIG);
+      const active = activeEnemies(state);
+      expect(active.map((e) => e.kind)).toEqual(kinds);
+      expect(active.map((e) => e.tier)).toEqual(tiers);
+      expect(active.map((e) => e.score)).toEqual(scores);
+      for (const enemy of active) expect(enemy.coreDestroyed).toBe(enemy.tier === 1);
     }
   });
 
   it('deactivates all enemies and bolts on respawn', () => {
-    const state = freshState(16);
+    const state = freshState(17);
     spawnHunters(state, DEFAULT_CONFIG);
     state.enemyBolts[0]!.active = true;
     state.enemyBolts[0]!.life = 1;
@@ -106,25 +125,28 @@ describe('spawnHunters', () => {
     expect(state.enemyBolts.every((b) => !b.active && b.life === 0)).toBe(true);
   });
 
-  it('resets coreDestroyed on respawn', () => {
-    const state = freshState(4);
+  it('Tier-1 hunters spawn with coreDestroyed and stay so on respawn (wave 5)', () => {
+    const state = freshState(5);
     spawnHunters(state, DEFAULT_CONFIG);
     const enemy = activeEnemies(state)[0]!;
+    expect(enemy.tier).toBe(1);
+    expect(enemy.coreDestroyed).toBe(true);
     const laser = state.lasers[0]!;
     laser.active = true;
     laser.position = { ...enemy.position };
     checkLaserHunterCollisions(state, DEFAULT_CONFIG);
-    expect(enemy.coreDestroyed).toBe(true);
-    expect(enemy.active).toBe(true);
+    // Pre-destroyed core: the first hit kills a Tier-1 hunter outright.
+    expect(enemy.active).toBe(false);
     spawnHunters(state, DEFAULT_CONFIG);
     for (const respawned of activeEnemies(state)) {
-      expect(respawned.coreDestroyed).toBe(false);
+      expect(respawned.tier).toBe(1);
+      expect(respawned.coreDestroyed).toBe(true);
     }
   });
 
   it('is deterministic for a given wave seed', () => {
-    const a = freshState(8);
-    const b = freshState(8);
+    const a = freshState(11);
+    const b = freshState(11);
     for (const state of [a, b]) {
       seedWaveRng(state, DEFAULT_CONFIG);
       spawnWave(state, DEFAULT_CONFIG);
@@ -135,7 +157,7 @@ describe('spawnHunters', () => {
   });
 
   it('places hunters inside the outer box, outside the core, away from spawn', () => {
-    const state = freshState(16);
+    const state = freshState(17);
     seedWaveRng(state, DEFAULT_CONFIG);
     spawnWave(state, DEFAULT_CONFIG);
     spawnHunters(state, DEFAULT_CONFIG);
@@ -156,7 +178,7 @@ describe('spawnHunters', () => {
   });
 
   it('spawns on the far side of the core with blocked line-of-sight to spawn', () => {
-    for (const wave of [4, 8, 16]) {
+    for (const wave of [5, 9, 17]) {
       const state = freshState(wave);
       seedWaveRng(state, DEFAULT_CONFIG);
       spawnWave(state, DEFAULT_CONFIG);
@@ -173,7 +195,7 @@ describe('spawnHunters', () => {
   });
 
   it('falls back to a far-side, core-blocked point when sampling fails', () => {
-    const state = freshState(16);
+    const state = freshState(17);
     // Constant 0.5 samples the core center, which is always rejected.
     state.rng = { next: () => 0.5 };
     spawnHunters(state, DEFAULT_CONFIG);
@@ -188,7 +210,7 @@ describe('spawnHunters', () => {
   });
 
   it('starts hunters on the spawn grace cooldown', () => {
-    const state = freshState(4);
+    const state = freshState(5);
     spawnHunters(state, DEFAULT_CONFIG);
     expect(DEFAULT_CONFIG.hunterSpawnGrace).toBe(2.5);
     for (const enemy of activeEnemies(state)) {
@@ -199,7 +221,7 @@ describe('spawnHunters', () => {
 
 describe('hunter spawn growth', () => {
   it('spawns hunters at spawnAge 0 with the mine grow start radius', () => {
-    const state = freshState(4);
+    const state = freshState(6);
     spawnHunters(state, DEFAULT_CONFIG);
     const enemy = activeEnemies(state)[0]!;
     expect(enemy.spawnAge).toBe(0);
@@ -223,7 +245,7 @@ describe('hunter spawn growth', () => {
   });
 
   it('stays anchored and grows linearly over 30 ticks, full size after 60', () => {
-    const state = freshState(4);
+    const state = freshState(6);
     spawnHunters(state, DEFAULT_CONFIG);
     const enemy = activeEnemies(state)[0]!;
     const position = { ...enemy.position };
@@ -256,7 +278,7 @@ describe('hunter spawn growth', () => {
   });
 
   it('freezes spawnAge while spawnHoldTimer > 0', () => {
-    const state = freshState(4);
+    const state = freshState(5);
     spawnHunters(state, DEFAULT_CONFIG);
     const enemy = activeEnemies(state)[0]!;
     const position = { ...enemy.position };
@@ -335,6 +357,58 @@ describe('updateEnemies', () => {
     expect(Math.hypot(enemy.velocity.x, enemy.velocity.y, enemy.velocity.z)).toBeCloseTo(DEFAULT_CONFIG.lancerDashSpeed);
   });
 
+  it('Tier-2 skirmisher aims at the ship point; Tier-3 leads the ship velocity', () => {
+    const fireBolt = (tier: Enemy['tier']) => {
+      const state = freshState(5);
+      const enemy = placeEnemy(state, 0, 'skirmisher', 0, 0, 20, tier);
+      // Face the ship (+z) so the charge turn is a no-op and the bolt
+      // spawns on the z axis: (0, 0, 20 + 1.4 + 0.5) = (0, 0, 21.9).
+      enemy.orientation = { x: 1, y: 0, z: 0, w: 0 };
+      enemy.state = 'charge';
+      enemy.timer = dt / 2;
+      state.ship.velocity = { x: 10, y: 0, z: 0 };
+      updateEnemies(state, dt, DEFAULT_CONFIG);
+      const bolt = state.enemyBolts.find((b) => b.active)!;
+      expect(bolt).toBeDefined();
+      return bolt;
+    };
+    const point = fireBolt(2);
+    expect(point.velocity.x).toBeCloseTo(0);
+    expect(point.velocity.y).toBeCloseTo(0);
+    expect(point.velocity.z).toBeCloseTo(DEFAULT_CONFIG.enemyBoltSpeed);
+    // Bolt spawns 6.1 u from the ship: lead time 6.1/60,
+    // lead x = 10 * 6.1/60, so vx/vz = (10 * 6.1/60) / 6.1 = 1/6.
+    const led = fireBolt(3);
+    expect(Math.hypot(led.velocity.x, led.velocity.y, led.velocity.z)).toBeCloseTo(DEFAULT_CONFIG.enemyBoltSpeed);
+    expect(led.velocity.x).toBeGreaterThan(0);
+    expect(led.velocity.z).toBeLessThan(DEFAULT_CONFIG.enemyBoltSpeed);
+    expect(led.velocity.x / led.velocity.z).toBeCloseTo(1.65 / 9.9);
+  });
+
+  it('Tier-2 lancer snapshots the ship position; Tier-3 leads the ship velocity', () => {
+    const lockOnto = (tier: Enemy['tier']) => {
+      const state = freshState(5);
+      const enemy = placeEnemy(state, 0, 'lancer', 0, 0, 20, tier);
+      state.ship.velocity = { x: 10, y: 0, z: 0 };
+      updateEnemies(state, dt, DEFAULT_CONFIG);
+      expect(enemy.state).toBe('lock');
+      return enemy.lockedTarget;
+    };
+    expect(lockOnto(2)).toEqual({ x: 0, y: 0, z: 28 });
+    const state = freshState(5);
+    const enemy = placeEnemy(state, 0, 'lancer', 0, 0, 20, 3);
+    state.ship.velocity = { x: 10, y: 0, z: 0 };
+    updateEnemies(state, dt, DEFAULT_CONFIG);
+    expect(enemy.state).toBe('lock');
+    const led = enemy.lockedTarget;
+    // Lock is taken after the drift move, so measure from the
+    // lancer's post-move position: lead x = 10 * distance / dashSpeed.
+    const distance = 28 - enemy.position.z;
+    expect(led.x).toBeCloseTo((10 * distance) / DEFAULT_CONFIG.lancerDashSpeed);
+    expect(led.y).toBeCloseTo(0);
+    expect(led.z).toBeCloseTo(28);
+  });
+
   it('enemy bolts move and expire', () => {
     const state = freshState(4);
     const bolt = state.enemyBolts[0]!;
@@ -368,7 +442,7 @@ describe('hunter collisions', () => {
     checkLaserHunterCollisions(state, DEFAULT_CONFIG);
     expect(secondLaser.active).toBe(false);
     expect(enemy.active).toBe(false);
-    expect(state.score).toBe(DEFAULT_CONFIG.skirmisherScore);
+    expect(state.score).toBe(450); // Tier-2 (placeEnemy default): 300 * 1.5
     expect(state.explosions.filter((e) => e.active && e.kind === 'hunter')).toHaveLength(2);
   });
 
@@ -391,8 +465,50 @@ describe('hunter collisions', () => {
     checkLaserHunterCollisions(state, DEFAULT_CONFIG);
     expect(secondLaser.active).toBe(false);
     expect(enemy.active).toBe(false);
-    expect(state.score).toBe(DEFAULT_CONFIG.lancerScore);
+    expect(state.score).toBe(600); // Tier-2 (placeEnemy default): 400 * 1.5
     expect(state.explosions.filter((e) => e.active && e.kind === 'hunter')).toHaveLength(2);
+  });
+
+  it('Tier-1 hunter dies in one hit and scores the base amount', () => {
+    for (const [kind, base] of [['skirmisher', DEFAULT_CONFIG.skirmisherScore], ['lancer', DEFAULT_CONFIG.lancerScore]] as const) {
+      const state = freshState(5);
+      const enemy = placeEnemy(state, 0, kind, 0, 0, 20, 1);
+      expect(enemy.coreDestroyed).toBe(true);
+      const laser = state.lasers[0]!;
+      laser.active = true;
+      laser.position = { x: 0, y: 0, z: 20 };
+      checkLaserHunterCollisions(state, DEFAULT_CONFIG);
+      expect(laser.active).toBe(false);
+      expect(enemy.active).toBe(false);
+      expect(state.score).toBe(base);
+    }
+  });
+
+  it('Tier-2 and Tier-3 hunters take two hits and score at their tier multiplier', () => {
+    const cases = [
+      { kind: 'skirmisher' as const, tier: 2 as const, score: 450 },
+      { kind: 'lancer' as const, tier: 2 as const, score: 600 },
+      { kind: 'skirmisher' as const, tier: 3 as const, score: 600 },
+      { kind: 'lancer' as const, tier: 3 as const, score: 800 },
+    ];
+    for (const { kind, tier, score } of cases) {
+      const state = freshState(5);
+      const enemy = placeEnemy(state, 0, kind, 0, 0, 20, tier);
+      expect(enemy.coreDestroyed).toBe(false);
+      const first = state.lasers[0]!;
+      first.active = true;
+      first.position = { x: 0, y: 0, z: 20 };
+      checkLaserHunterCollisions(state, DEFAULT_CONFIG);
+      expect(enemy.active).toBe(true);
+      expect(enemy.coreDestroyed).toBe(true);
+      expect(state.score).toBe(0);
+      const second = state.lasers[1]!;
+      second.active = true;
+      second.position = { x: 0, y: 0, z: 20 };
+      checkLaserHunterCollisions(state, DEFAULT_CONFIG);
+      expect(enemy.active).toBe(false);
+      expect(state.score).toBe(score);
+    }
   });
 
   it('first hit while growing destroys the core and leaves the hunter active', () => {

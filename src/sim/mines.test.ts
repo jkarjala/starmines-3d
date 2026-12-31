@@ -20,10 +20,15 @@ function activeMines(state: ReturnType<typeof createSimState>) {
 }
 
 describe('spawnWave', () => {
-  it('wave counts are min(4+N, 12) for waves 1-12', () => {
-    for (let wave = 1; wave <= 12; wave++) {
+  it('wave counts follow the getWaveSpec table (0 on boss-only waves)', () => {
+    const expected: Record<number, number> = {
+      1: 5, 2: 6, 3: 8, 4: 0, 5: 8, 6: 8, 7: 8, 8: 0, 9: 9, 10: 9, 11: 9,
+      12: 0, 13: 10, 14: 10, 15: 10, 16: 0, 17: 12, 20: 0,
+    };
+    for (const [waveText, count] of Object.entries(expected)) {
+      const wave = Number(waveText);
       const state = stateWithWave(wave, wave * 7 + 1);
-      expect(activeMines(state).length).toBe(Math.min(4 + wave, 12));
+      expect(activeMines(state).length).toBe(count);
     }
   });
 
@@ -64,7 +69,7 @@ describe('spawnWave', () => {
     expect(activeMines(state).length).toBe(5);
     state.wave = 3;
     spawnWave(state, DEFAULT_CONFIG);
-    expect(activeMines(state).length).toBe(7);
+    expect(activeMines(state).length).toBe(8);
     expect(state.mines.filter((m) => m.active).every((m, i) => state.mines[i]?.active)).toBe(true);
   });
 });

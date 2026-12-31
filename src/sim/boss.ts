@@ -4,8 +4,10 @@ import type { SimConfig } from './config';
 import type { SimState } from './game';
 import { damageShip, MINE_HIT_RADIUS_SCALE, recordExplosion } from './mines';
 import type { Rng } from './rng';
-import { vec3Cross, vec3Length, vec3Normalize, vec3Scale } from './vec3';
+import { computeLeadTarget, vec3Copy, vec3Cross, vec3Length, vec3Normalize, vec3Scale } from './vec3';
 import type { Vec3 } from './vec3';
+import { getWaveSpec } from './waves';
+import type { BossBehavior } from './waves';
 
 export type BossMineState = 'orbit' | 'launched' | 'inactive';
 export type BossScalePhase = 'idle' | 'shrinking' | 'expanding';
@@ -36,6 +38,11 @@ export interface Boss {
   radius: number; // full size: config.bossRadius
   scalePhase: BossScalePhase;
   scaleTimer: number; // seconds remaining in the current shrink/expand phase
+  behavior: BossBehavior;
+  initialMineCount: number;
+  enraged: boolean;
+  supplyTimer: number; // seconds until the next supply-mine ejection
+  supplyMineIndex: number; // index into state.mines, or -1 when none active
   mines: BossMine[];
 }
 
@@ -68,15 +75,34 @@ export function createBoss(config: SimConfig = DEFAULT_CONFIG): Boss {
     radius: config.bossRadius,
     scalePhase: 'idle',
     scaleTimer: 0,
+    behavior: 'standard',
+    initialMineCount: 0,
+    enraged: false,
+    supplyTimer: 0,
+    supplyMineIndex: -1,
     mines,
   };
 }
 
-// Bosses appear on every fourth wave: 2 mines on wave 4, +1 per
-// following boss, capped at config.bossMaxMines.
 export function bossMineCountForWave(wave: number, config: SimConfig = DEFAULT_CONFIG): number {
-  if (wave % 4 !== 0) return 0;
-  return Math.min(2 + wave / 4 - 1, config.bossMaxMines);
+  return getWaveSpec(wave, config).boss?.mineCount ?? 0;
+}
+
+function isTwinBehavior(behavior: BossBehavior): boolean {
+  return behavior === 'twinSalvo' || behavior === 'enragedTwinSalvo';
+}
+
+function isEnragedBehavior(behavior: BossBehavior): boolean {
+  return behavior === 'enraged' || behavior === 'enragedTwinSalvo';
+}
+
+function countOrbitingMines(boss: Boss): number {
+  let count = 0;
+  for (let i = 0; i < boss.mines.length; i++) {
+    const mine = boss.mines[i];
+    if (mine && mine.state === 'orbit') count++;
+  }
+  return count;
 }
 
 // Growth interpolation (mineGrowStartRadius -> bossRadius over
@@ -131,8 +157,14 @@ function hasOrbitingMine(boss: Boss): boolean {
   return false;
 }
 
-function deactivateBoss(boss: Boss): void {
+function deactivateBoss(state: SimState): void {
+  const boss = state.boss;
   boss.active = false;
+  if (boss.supplyMineIndex >= 0) {
+    const supply = state.mines[boss.supplyMineIndex];
+    if (supply) supply.active = false;
+    boss.supplyMineIndex = -1;
+  }
   for (let i = 0; i < boss.mines.length; i++) {
     const mine = boss.mines[i];
     if (mine) {
@@ -158,8 +190,10 @@ function recomputeOrbitingMinePositions(boss: Boss, config: SimConfig): void {
 }
 
 // Launch the first remaining orbiting mine (lowest pool index) at
-// the ship, leading it by its current velocity.
-function launchMine(state: SimState, config: SimConfig): void {
+// the ship, leading it by its current velocity. When spread is
+// non-zero the launch direction is rotated by that angle (Rodrigues'
+// formula around the axis perpendicular to the direction and +Y).
+function launchMine(state: SimState, config: SimConfig, spread = 0): void {
   const boss = state.boss;
   let mine: BossMine | undefined;
   for (let i = 0; i < boss.mines.length; i++) {
@@ -175,14 +209,8 @@ function launchMine(state: SimState, config: SimConfig): void {
   // Lead the ship by its current velocity. Distance is measured from
   // the mine's actual orbiting position, not from the boss centre.
   const scratch = state.scratch;
-  scratch.tmpVec2.x = state.ship.position.x - mine.position.x;
-  scratch.tmpVec2.y = state.ship.position.y - mine.position.y;
-  scratch.tmpVec2.z = state.ship.position.z - mine.position.z;
   const boltSpeed = config.enemyBoltSpeed;
-  const time = boltSpeed > 0 ? vec3Length(scratch.tmpVec2) / boltSpeed : 0;
-  scratch.tmpVec.x = state.ship.position.x + state.ship.velocity.x * time;
-  scratch.tmpVec.y = state.ship.position.y + state.ship.velocity.y * time;
-  scratch.tmpVec.z = state.ship.position.z + state.ship.velocity.z * time;
+  computeLeadTarget(scratch.tmpVec, state.ship.position, state.ship.velocity, mine.position, boltSpeed);
   scratch.tmpVec2.x = scratch.tmpVec.x - mine.position.x;
   scratch.tmpVec2.y = scratch.tmpVec.y - mine.position.y;
   scratch.tmpVec2.z = scratch.tmpVec.z - mine.position.z;
@@ -192,6 +220,29 @@ function launchMine(state: SimState, config: SimConfig): void {
       scratch.tmpVec2.y = 0;
       scratch.tmpVec2.z = -1;
     }
+  }
+  if (spread !== 0) {
+    // Axis = normalize(cross(dir, (0, 1, 0))) = normalize(-dir.z, 0, dir.x).
+    scratch.tmpVec3.x = -scratch.tmpVec2.z;
+    scratch.tmpVec3.y = 0;
+    scratch.tmpVec3.z = scratch.tmpVec2.x;
+    if (!vec3Normalize(scratch.tmpVec3, scratch.tmpVec3)) {
+      scratch.tmpVec3.x = 1;
+      scratch.tmpVec3.y = 0;
+      scratch.tmpVec3.z = 0;
+    }
+    const cos = Math.cos(spread);
+    const sin = Math.sin(spread);
+    const dot = scratch.tmpVec3.x * scratch.tmpVec2.x + scratch.tmpVec3.y * scratch.tmpVec2.y + scratch.tmpVec3.z * scratch.tmpVec2.z;
+    // k x v into tmpVec4.
+    scratch.tmpVec4.x = scratch.tmpVec3.y * scratch.tmpVec2.z - scratch.tmpVec3.z * scratch.tmpVec2.y;
+    scratch.tmpVec4.y = scratch.tmpVec3.z * scratch.tmpVec2.x - scratch.tmpVec3.x * scratch.tmpVec2.z;
+    scratch.tmpVec4.z = scratch.tmpVec3.x * scratch.tmpVec2.y - scratch.tmpVec3.y * scratch.tmpVec2.x;
+    const f = dot * (1 - cos);
+    scratch.tmpVec2.x = scratch.tmpVec2.x * cos + scratch.tmpVec4.x * sin + scratch.tmpVec3.x * f;
+    scratch.tmpVec2.y = scratch.tmpVec2.y * cos + scratch.tmpVec4.y * sin + scratch.tmpVec3.y * f;
+    scratch.tmpVec2.z = scratch.tmpVec2.z * cos + scratch.tmpVec4.z * sin + scratch.tmpVec3.z * f;
+    vec3Normalize(scratch.tmpVec2, scratch.tmpVec2);
   }
   vec3Scale(mine.velocity, scratch.tmpVec2, boltSpeed);
 }
@@ -215,7 +266,14 @@ function advanceScalePhase(state: SimState, dt: number, config: SimConfig): void
       } else {
         boss.scalePhase = 'idle';
         boss.scaleTimer = 0;
-        launchMine(state, config);
+        if (isTwinBehavior(boss.behavior)) {
+          launchMine(state, config, config.bossTwinSalvoSpread);
+          if (hasOrbitingMine(boss)) {
+            launchMine(state, config, -config.bossTwinSalvoSpread);
+          }
+        } else {
+          launchMine(state, config);
+        }
       }
     }
   }
@@ -230,7 +288,7 @@ function advanceScalePhase(state: SimState, dt: number, config: SimConfig): void
 // spawnHunters so mine/hunter RNG order is untouched.
 export function spawnBoss(state: SimState, config: SimConfig): void {
   const boss = state.boss;
-  deactivateBoss(boss);
+  deactivateBoss(state);
   boss.position.x = 0;
   boss.position.y = 0;
   boss.position.z = 0;
@@ -253,6 +311,11 @@ export function spawnBoss(state: SimState, config: SimConfig): void {
   boss.radius = config.bossRadius;
   boss.scalePhase = 'idle';
   boss.scaleTimer = 0;
+  boss.behavior = 'standard';
+  boss.initialMineCount = 0;
+  boss.enraged = false;
+  boss.supplyTimer = 0;
+  boss.supplyMineIndex = -1;
   for (let i = 0; i < boss.mines.length; i++) {
     const mine = boss.mines[i];
     if (!mine) continue;
@@ -274,8 +337,12 @@ export function spawnBoss(state: SimState, config: SimConfig): void {
     mine.phase = 0;
   }
 
-  const count = bossMineCountForWave(state.wave, config);
-  if (count === 0) return;
+  const spec = getWaveSpec(state.wave, config);
+  if (spec.boss === null) return;
+  const count = spec.boss.mineCount;
+  boss.behavior = spec.boss.behavior;
+  boss.initialMineCount = count;
+  boss.supplyTimer = spec.boss.supplyInterval;
 
   const ship = state.ship.position;
   let axis = 0;
@@ -355,6 +422,28 @@ export function spawnBoss(state: SimState, config: SimConfig): void {
   recomputeOrbitingMinePositions(boss, config);
 }
 
+// Eject a gold-carrier supply mine into the first inactive
+// state.mines slot, inheriting the boss position and velocity.
+function ejectSupplyMine(state: SimState, config: SimConfig): void {
+  const boss = state.boss;
+  for (let i = 0; i < state.mines.length; i++) {
+    const mine = state.mines[i];
+    if (!mine || mine.active) continue;
+    mine.active = true;
+    vec3Copy(mine.position, boss.position);
+    vec3Copy(mine.velocity, boss.velocity);
+    mine.radius = config.goldCarrierRadius;
+    mine.isGoldCarrier = true;
+    mine.spawnAge = 0;
+    mine.bobAxis.x = 0;
+    mine.bobAxis.y = 1;
+    mine.bobAxis.z = 0;
+    mine.bobPhase = 0;
+    boss.supplyMineIndex = i;
+    return;
+  }
+}
+
 // Advance the boss. Early-returns while inactive or held by the
 // fanfare (spawnHoldTimer > 0). During growth only spawnAge
 // advances and the boss stays anchored at its spawn position;
@@ -381,6 +470,19 @@ export function updateBoss(state: SimState, dt: number, config: SimConfig): void
   boss.velocity.y = speed * (-s * boss.orbitU.y + c * boss.orbitV.y);
   boss.velocity.z = speed * (-s * boss.orbitU.z + c * boss.orbitV.z);
   advanceScalePhase(state, dt, config);
+  if (isEnragedBehavior(boss.behavior) && !boss.enraged && countOrbitingMines(boss) * 2 < boss.initialMineCount) {
+    boss.orbitSpeed *= config.bossEnrageMultiplier;
+    boss.enraged = true;
+  }
+  if (boss.supplyMineIndex >= 0) {
+    const supply = state.mines[boss.supplyMineIndex];
+    if (!supply || !supply.active) boss.supplyMineIndex = -1;
+  }
+  boss.supplyTimer -= dt;
+  if (boss.supplyTimer <= 0) {
+    if (boss.supplyMineIndex < 0) ejectSupplyMine(state, config);
+    boss.supplyTimer = config.bossSupplyInterval;
+  }
   recomputeOrbitingMinePositions(boss, config);
   for (let i = 0; i < boss.mines.length; i++) {
     const mine = boss.mines[i];
@@ -419,8 +521,9 @@ export function checkLaserBossCollisions(state: SimState, config: SimConfig): vo
       if (hasOrbitingMine(boss)) {
         boss.scalePhase = 'shrinking';
         boss.scaleTimer = config.bossShrinkDuration;
+        if (isTwinBehavior(boss.behavior)) boss.orbitSpeed = -boss.orbitSpeed;
       } else {
-        deactivateBoss(boss);
+        deactivateBoss(state);
         recordExplosion(state, 'boss', boss.position.x, boss.position.y, boss.position.z, boss.velocity);
         state.score += config.bossScore;
       }
