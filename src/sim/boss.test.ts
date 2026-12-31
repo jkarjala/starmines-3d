@@ -3,6 +3,8 @@ import {
   bossCurrentRadius,
   bossCurrentScale,
   bossMineCountForWave,
+  bossMineCurrentOrbitRadius,
+  bossMineCurrentRadius,
   checkLaserBossCollisions,
   checkLaserLaunchedMineCollisions,
   checkLaunchedMineShipCollisions,
@@ -114,7 +116,7 @@ describe('spawnBoss', () => {
     expect(boss.supplyTimer).toBeCloseTo(DEFAULT_CONFIG.bossSupplyInterval);
     expect(boss.supplyMineIndex).toBe(-1);
     for (const mine of orbitingMines(state)) {
-      expect(dist(mine.position, boss.position)).toBeCloseTo(DEFAULT_CONFIG.bossMineOrbitRadius);
+      expect(dist(mine.position, boss.position)).toBeCloseTo(0);
     }
   });
 
@@ -155,19 +157,88 @@ describe('boss growth and scale', () => {
     expect(bossCurrentScale(state.boss, DEFAULT_CONFIG)).toBeCloseTo(1);
   });
 
+  it('grows boss mine radius linearly from mineGrowStartRadius to bossMineRadius', () => {
+    const state = spawnWaveAndBoss(4);
+    state.boss.spawnAge = 0;
+    expect(bossMineCurrentRadius(state.boss, DEFAULT_CONFIG)).toBeCloseTo(DEFAULT_CONFIG.mineGrowStartRadius);
+    state.boss.spawnAge = DEFAULT_CONFIG.mineGrowDuration / 2;
+    const mid = DEFAULT_CONFIG.mineGrowStartRadius + (DEFAULT_CONFIG.bossMineRadius - DEFAULT_CONFIG.mineGrowStartRadius) / 2;
+    expect(bossMineCurrentRadius(state.boss, DEFAULT_CONFIG)).toBeCloseTo(mid);
+    state.boss.spawnAge = DEFAULT_CONFIG.mineGrowDuration;
+    expect(bossMineCurrentRadius(state.boss, DEFAULT_CONFIG)).toBeCloseTo(DEFAULT_CONFIG.bossMineRadius);
+    state.boss.spawnAge = Number.POSITIVE_INFINITY;
+    expect(bossMineCurrentRadius(state.boss, DEFAULT_CONFIG)).toBeCloseTo(DEFAULT_CONFIG.bossMineRadius);
+  });
+
+  it('expands boss mine orbit radius linearly from 0 to bossMineOrbitRadius', () => {
+    const state = spawnWaveAndBoss(4);
+    state.boss.spawnAge = 0;
+    expect(bossMineCurrentOrbitRadius(state.boss, DEFAULT_CONFIG)).toBeCloseTo(0);
+    state.boss.spawnAge = DEFAULT_CONFIG.mineGrowDuration / 2;
+    expect(bossMineCurrentOrbitRadius(state.boss, DEFAULT_CONFIG)).toBeCloseTo(DEFAULT_CONFIG.bossMineOrbitRadius * 0.5);
+    state.boss.spawnAge = DEFAULT_CONFIG.mineGrowDuration;
+    expect(bossMineCurrentOrbitRadius(state.boss, DEFAULT_CONFIG)).toBeCloseTo(DEFAULT_CONFIG.bossMineOrbitRadius);
+    state.boss.spawnAge = Number.POSITIVE_INFINITY;
+    expect(bossMineCurrentOrbitRadius(state.boss, DEFAULT_CONFIG)).toBeCloseTo(DEFAULT_CONFIG.bossMineOrbitRadius);
+  });
+
   it('stays anchored and frozen while growing or held', () => {
     const state = spawnWaveAndBoss(4);
     const spawnPos = { ...state.boss.position };
+    // At spawn the orbit radius is 0, so the direction from the boss is
+    // undefined; capture phases (age stays 0, so phase alone fixes the
+    // direction) and check the first step expands radially only.
+    const phasesBefore = orbitingMines(state).map((m) => m.phase);
     updateBoss(state, dt, DEFAULT_CONFIG);
     expect(state.boss.spawnAge).toBeCloseTo(dt);
     expect(state.boss.age).toBe(0);
     expect(state.boss.position).toEqual(spawnPos);
+    const expectedDist = (dt / DEFAULT_CONFIG.mineGrowDuration) * DEFAULT_CONFIG.bossMineOrbitRadius;
+    const minesAfter = orbitingMines(state);
+    expect(minesAfter.map((m) => m.phase)).toEqual(phasesBefore);
+    for (const mine of minesAfter) {
+      expect(dist(mine.position, state.boss.position)).toBeCloseTo(expectedDist);
+      const c = Math.cos(mine.phase);
+      const s = Math.sin(mine.phase);
+      expect(mine.position.x - state.boss.position.x).toBeCloseTo(expectedDist * (c * mine.u.x + s * mine.v.x));
+      expect(mine.position.y - state.boss.position.y).toBeCloseTo(expectedDist * (c * mine.u.y + s * mine.v.y));
+      expect(mine.position.z - state.boss.position.z).toBeCloseTo(expectedDist * (c * mine.u.z + s * mine.v.z));
+    }
 
     const held = spawnWaveAndBoss(4);
     held.spawnHoldTimer = 1;
     updateBoss(held, dt, DEFAULT_CONFIG);
     expect(held.boss.spawnAge).toBe(0);
     expect(held.boss.position).toEqual(spawnPos);
+  });
+});
+
+describe('boss mine initial separation', () => {
+  it('places orbiting mines at full radius with pairwise distance at least half the orbit radius', () => {
+    for (const wave of [4, 8, 12, 16]) {
+      const state = spawnWaveAndBoss(wave);
+      state.boss.spawnAge = DEFAULT_CONFIG.mineGrowDuration;
+      updateBoss(state, 0, DEFAULT_CONFIG);
+      expect(state.boss.age).toBe(0);
+      const mines = orbitingMines(state);
+      expect(mines.length).toBeGreaterThan(1);
+      for (const mine of mines) {
+        expect(dist(mine.position, state.boss.position)).toBeCloseTo(DEFAULT_CONFIG.bossMineOrbitRadius);
+      }
+      let minPairwise = Number.POSITIVE_INFINITY;
+      for (let i = 0; i < mines.length; i++) {
+        for (let j = i + 1; j < mines.length; j++) {
+          const d = dist(mines[i]!.position, mines[j]!.position);
+          expect(d).toBeGreaterThan(1e-9); // pairwise distinct
+          if (d < minPairwise) minPairwise = d;
+        }
+      }
+      expect(minPairwise).toBeGreaterThanOrEqual(DEFAULT_CONFIG.bossMineOrbitRadius / 2);
+    }
+
+    const a = spawnWaveAndBoss(4);
+    const b = spawnWaveAndBoss(4);
+    expect(b.boss.mines.map((m) => m.phase)).toEqual(a.boss.mines.map((m) => m.phase));
   });
 });
 

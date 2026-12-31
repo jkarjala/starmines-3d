@@ -266,6 +266,10 @@ distance `bossCoreOrbitRadius` (22) from the core center. It grows in place
 like mines/hunters: `bossCurrentScale` interpolates linearly from
 `mineGrowStartRadius` (0.1) to `bossRadius` (1.5) over `mineGrowDuration`
 (1.0 s), and `updateBoss` anchors it at its spawn position while growing.
+The boss mines grow the same way, from `mineGrowStartRadius` (0.1) to
+`bossMineRadius` (0.5), and their orbit radius expands linearly from 0 to
+`bossMineOrbitRadius` (2.5) over the same `mineGrowDuration`, with
+`boss.age` frozen until growth completes.
 Once grown it orbits the core on a circle of radius 22 in a random plane
 containing the spawn direction (random unit normal perpendicular to the
 spawn direction, angular speed 0.35 rad/s, random sign); the position is
@@ -285,8 +289,11 @@ wave 16 — 10, `enragedTwinSalvo`; 17+ boss waves (every 4th) —
 `enragedTwinSalvo` with
 `min(config.bossMaxMines, 10 + 2 * ((wave - 16) / 4))` mines.
 The boss carries that many orbiting mines in a pool of 16
-`BossMine`s, each orbiting the boss at `bossMineOrbitRadius` (2.5) in its
-own random plane at 1.2–2.0 rad/s, positioned from the boss age. A laser
+`BossMine`s, each orbiting the boss at `bossMineCurrentOrbitRadius` in its
+own random plane at 1.2–2.0 rad/s, positioned from `phase + speed * boss.age`;
+the initial `phase` is chosen by a deterministic greedy max-min search (64
+candidates, pool order, first-wins ties) so mines start maximally separated
+in 3D. A laser
 hit on the sphere (point-vs-sphere at `bossCurrentRadius`) starts a
 shrink/expand cycle: shrink linearly to 50% over `bossShrinkDuration`
 (0.1 s), then expand back over `bossExpandDuration` (0.05 s); hits during
@@ -323,7 +330,8 @@ launched mines at `bossMineRadius * MINE_HIT_RADIUS_SCALE`, reporting
 and the sightline highlights (orange, at the boss sphere or the launched
 mine) on a boss hit. Rendered by `src/render/boss.ts` (orange wireframe
 sphere scaled by `bossCurrentScale`, plus a pool of 16 spiky red
-icosahedron mines with six axis spikes, tumbling from `state.time`; no
+icosahedron mines with six axis spikes, scaled by
+`bossMineCurrentRadius / bossMineRadius`, tumbling from `state.time`; no
 prev-pose interpolation). Boss explosions burst 90 particles with the
 ship's speed/life ranges in `src/render/particles.ts`, and
 `explosionParams('boss')` uses the ship's audio params.

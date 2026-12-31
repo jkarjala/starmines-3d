@@ -57,7 +57,7 @@
 </script>
 </head>
 <body>
-<div id="hint"><strong>Boss Geometry Test</strong><br>Drag to orbit &middot; Wheel to zoom &middot; Right-drag to pan</div>
+<div id="hint"><strong>Boss Geometry Test</strong><br>Drag to orbit &middot; Wheel to zoom &middot; Right-drag to pan<br>Growth (1 s, then orbits 4 s, loops): core 0.1 &rarr; 1.5, mines 0.1 &rarr; 0.5, orbit radius 0 &rarr; 2.5 &mdash; mines frozen until grown</div>
 <div id="labels"></div>
 
 <script type="module">
@@ -70,6 +70,14 @@ const BOSS_MINE_RADIUS = 0.5;
 const BOSS_ORBIT_RADIUS = 2.5;
 const BOSS_MINE_COLOR = 0xff2244;
 const BOSS_MINE_HULL_COLOR = 0x1a0505;
+// Growth constants mirroring src/sim/config.ts: core and mines grow
+// linearly from mineGrowStartRadius over mineGrowDuration.
+const MINE_GROW_START_RADIUS = 0.1;
+const MINE_GROW_DURATION = 1;
+// Demo-only: how long a fully grown boss orbits before respawning
+// (growth restarts, staggered per boss), so the growth is visible
+// on loop. The game has no such respawn.
+const GROWN_HOLD = 4;
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x050510);
@@ -162,15 +170,38 @@ const AXIS_DIRS = [
 
 // --- Boss builder (geometry centered on the group origin) ---
 
+// Growth helpers mirroring src/sim/boss.ts (bossGrowthT,
+// bossMineCurrentRadius / bossMineCurrentOrbitRadius, and the growth
+// part of bossCurrentScale; the shrink/expand phase factor is not
+// shown here). All driven by spawnAge; no RNG.
+function growthT(spawnAge) {
+  if (MINE_GROW_DURATION <= 0 || spawnAge >= MINE_GROW_DURATION) return 1;
+  return Math.min(Math.max(spawnAge / MINE_GROW_DURATION, 0), 1);
+}
+function grownRadius(spawnAge, fullRadius) {
+  return MINE_GROW_START_RADIUS + (fullRadius - MINE_GROW_START_RADIUS) * growthT(spawnAge);
+}
+function bossMineCurrentOrbitRadius(spawnAge) {
+  return BOSS_ORBIT_RADIUS * growthT(spawnAge);
+}
+
 // Boss: central sphere orbited by small mines in the boss's local frame.
-// Returns { group, update } instead of a bare group; update(dt, elapsed)
-// positions mines from accumulated elapsed (no per-frame integration drift)
-// and self-spins each mine about its own deterministic axis.
+// Returns { group, update } instead of a bare group; update(dt) advances
+// an internal spawnAge/age state machine mirroring updateBoss: during
+// growth only spawnAge advances (age frozen, so mines move only radially
+// outward along their initial direction), and the growth-crossing tick
+// falls through to advance age. Core and mines are built at full size
+// and scaled by their grown radius (src/render/boss.ts convention).
+// After GROWN_HOLD of orbiting the boss respawns (demo loop only).
 function buildBoss(count) {
   const group = new THREE.Group();
+  // Core lives in its own subgroup so scaling it for growth does not
+  // also scale the orbiting mines (children of the outer group).
+  const core = new THREE.Group();
+  group.add(core);
   const geometry = new THREE.SphereGeometry(BOSS_RADIUS, 24, 18);
-  addHull(group, geometry);
-  addWireframe(group, geometry, BOSS_COLOR);
+  addHull(core, geometry);
+  addWireframe(core, geometry, BOSS_COLOR);
 
   const orbitCount = Math.min(count, 8);
   const mines = [];
@@ -201,7 +232,38 @@ function buildBoss(count) {
     const v = new THREE.Vector3().crossVectors(normal, u);
     const sign = orbitIndex % 2 === 0 ? 1 : -1;
     const speed = sign * (0.35 + 0.05 * orbitIndex);
-    const phase = (orbitIndex / orbitCount) * Math.PI * 2 + (i >= orbitCount ? Math.PI : 0);
+    // Deterministic greedy max-min phase (src/sim/boss.ts spawnBoss):
+    // 64 candidates, keep the one maximising the minimum chord
+    // distance at BOSS_ORBIT_RADIUS to already-placed mines
+    // (recomputed from their stored u/v/phase); strictly greatest
+    // wins, so the first mine takes phase 0.
+    let phase = 0;
+    let bestScore = -1;
+    for (let k = 0; k < 64; k++) {
+      const a = (k * Math.PI * 2) / 64;
+      const c = Math.cos(a);
+      const s = Math.sin(a);
+      const cand = new THREE.Vector3(
+        BOSS_ORBIT_RADIUS * (c * u.x + s * v.x),
+        BOSS_ORBIT_RADIUS * (c * u.y + s * v.y),
+        BOSS_ORBIT_RADIUS * (c * u.z + s * v.z),
+      );
+      let minDist = Infinity;
+      for (const prev of mines) {
+        const pc = Math.cos(prev.phase);
+        const ps = Math.sin(prev.phase);
+        const prevPos = new THREE.Vector3(
+          BOSS_ORBIT_RADIUS * (pc * prev.u.x + ps * prev.v.x),
+          BOSS_ORBIT_RADIUS * (pc * prev.u.y + ps * prev.v.y),
+          BOSS_ORBIT_RADIUS * (pc * prev.u.z + ps * prev.v.z),
+        );
+        minDist = Math.min(minDist, cand.distanceTo(prevPos));
+      }
+      if (minDist > bestScore) {
+        bestScore = minDist;
+        phase = a;
+      }
+    }
     const spinAxis = new THREE.Vector3(
       Math.sin(i * 2.399963),
       Math.cos(i * 1.7 + 0.5),
@@ -212,18 +274,50 @@ function buildBoss(count) {
     });
   }
 
-  function update(dt, elapsed) {
+  // Stagger respawns (and the initial spawn) so the grid does not
+  // pulse in lockstep; a negative spawnAge clamps to growth t = 0.
+  const restartDelay = ((count - 2) * 0.37) % 1;
+  let spawnAge = -restartDelay;
+  let age = 0;
+
+  function apply(spawnAge, age) {
+    const coreScale = BOSS_RADIUS > 0 ? grownRadius(spawnAge, BOSS_RADIUS) / BOSS_RADIUS : 1;
+    core.scale.set(coreScale, coreScale, coreScale);
+    const orbitRadius = bossMineCurrentOrbitRadius(spawnAge);
+    const mineScale = BOSS_MINE_RADIUS > 0 ? grownRadius(spawnAge, BOSS_MINE_RADIUS) / BOSS_MINE_RADIUS : 1;
     for (const entry of mines) {
-      const angle = entry.phase + entry.speed * elapsed;
+      const angle = entry.phase + entry.speed * age;
       entry.mine.position.set(
-        BOSS_ORBIT_RADIUS * (Math.cos(angle) * entry.u.x + Math.sin(angle) * entry.v.x),
-        BOSS_ORBIT_RADIUS * (Math.cos(angle) * entry.u.y + Math.sin(angle) * entry.v.y),
-        BOSS_ORBIT_RADIUS * (Math.cos(angle) * entry.u.z + Math.sin(angle) * entry.v.z),
+        orbitRadius * (Math.cos(angle) * entry.u.x + Math.sin(angle) * entry.v.x),
+        orbitRadius * (Math.cos(angle) * entry.u.y + Math.sin(angle) * entry.v.y),
+        orbitRadius * (Math.cos(angle) * entry.u.z + Math.sin(angle) * entry.v.z),
       );
-      entry.mine.rotateOnAxis(entry.spinAxis, entry.spinSpeed * dt);
+      entry.mine.scale.set(mineScale, mineScale, mineScale);
     }
   }
-  update(0, 0);
+
+  function update(dt) {
+    for (const entry of mines) {
+      entry.mine.rotateOnAxis(entry.spinAxis, entry.spinSpeed * dt);
+    }
+    if (spawnAge < MINE_GROW_DURATION) {
+      spawnAge += dt;
+      if (spawnAge < MINE_GROW_DURATION) {
+        apply(spawnAge, 0);
+        return;
+      }
+      // Growth-crossing tick: fall through and advance age by dt.
+    }
+    age += dt;
+    if (age >= GROWN_HOLD) {
+      spawnAge = -restartDelay;
+      age = 0;
+      apply(spawnAge, age);
+      return;
+    }
+    apply(spawnAge, age);
+  }
+  update(0);
   return { group, update };
 }
 

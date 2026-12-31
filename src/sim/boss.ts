@@ -105,6 +105,19 @@ function countOrbitingMines(boss: Boss): number {
   return count;
 }
 
+function bossGrowthT(boss: Boss, config: SimConfig): number {
+  if (config.mineGrowDuration <= 0 || boss.spawnAge >= config.mineGrowDuration) return 1;
+  return Math.min(Math.max(boss.spawnAge / config.mineGrowDuration, 0), 1);
+}
+
+export function bossMineCurrentRadius(boss: Boss, config: SimConfig): number {
+  return config.mineGrowStartRadius + (config.bossMineRadius - config.mineGrowStartRadius) * bossGrowthT(boss, config);
+}
+
+export function bossMineCurrentOrbitRadius(boss: Boss, config: SimConfig): number {
+  return config.bossMineOrbitRadius * bossGrowthT(boss, config);
+}
+
 // Growth interpolation (mineGrowStartRadius -> bossRadius over
 // mineGrowDuration) times the shrink/expand phase factor: 1 when
 // idle, linear 1 -> 0.5 while shrinking, linear 0.5 -> 1 while
@@ -177,15 +190,16 @@ function deactivateBoss(state: SimState): void {
 // Recompute every orbiting mine's position from boss.age (frozen
 // during growth / spawn hold, since age does not advance then).
 function recomputeOrbitingMinePositions(boss: Boss, config: SimConfig): void {
+  const orbitRadius = bossMineCurrentOrbitRadius(boss, config);
   for (let i = 0; i < boss.mines.length; i++) {
     const mine = boss.mines[i];
     if (!mine || mine.state !== 'orbit') continue;
     const a = mine.phase + mine.speed * boss.age;
     const c = Math.cos(a);
     const s = Math.sin(a);
-    mine.position.x = boss.position.x + config.bossMineOrbitRadius * (c * mine.u.x + s * mine.v.x);
-    mine.position.y = boss.position.y + config.bossMineOrbitRadius * (c * mine.u.y + s * mine.v.y);
-    mine.position.z = boss.position.z + config.bossMineOrbitRadius * (c * mine.u.z + s * mine.v.z);
+    mine.position.x = boss.position.x + orbitRadius * (c * mine.u.x + s * mine.v.x);
+    mine.position.y = boss.position.y + orbitRadius * (c * mine.u.y + s * mine.v.y);
+    mine.position.z = boss.position.z + orbitRadius * (c * mine.u.z + s * mine.v.z);
   }
 }
 
@@ -387,8 +401,9 @@ export function spawnBoss(state: SimState, config: SimConfig): void {
   boss.orbitSpeed = (state.rng.next() < 0.5 ? -1 : 1) * config.bossOrbitSpeed;
 
   // Mine orbits: hemisphere Fibonacci normals, at most 8 distinct
-  // orbits; mines beyond 8 pair onto the first 8 with a pi phase
-  // offset. Speed and phase are keyed by orbitIndex.
+  // orbits; mines beyond 8 pair onto the first 8. Speed is keyed by
+  // orbitIndex; phase is chosen by a deterministic greedy max-min
+  // search over 64 candidates (first wins ties, no RNG use).
   const orbitCount = Math.min(count, 8);
   const normal: Vec3 = { x: 0, y: 0, z: 0 };
   const ref: Vec3 = { x: 0, y: 0, z: 0 };
@@ -411,7 +426,37 @@ export function spawnBoss(state: SimState, config: SimConfig): void {
     vec3Normalize(mine.u, mine.u);
     vec3Cross(mine.v, normal, mine.u);
     mine.speed = (orbitIndex % 2 === 0 ? 1 : -1) * (0.35 + 0.05 * orbitIndex);
-    mine.phase = (orbitIndex / orbitCount) * Math.PI * 2 + (i >= orbitCount ? Math.PI : 0);
+    // Greedy max-min phase: try 64 candidate phases and keep the one
+    // maximising the minimum chord distance to already-placed mines
+    // at bossMineOrbitRadius. Previous mines' directions are
+    // recomputed from their stored u/v/phase; strictly greatest wins.
+    let bestPhase = 0;
+    let bestScore = -1;
+    for (let k = 0; k < 64; k++) {
+      const a = (k * Math.PI * 2) / 64;
+      const c = Math.cos(a);
+      const s = Math.sin(a);
+      const candX = config.bossMineOrbitRadius * (c * mine.u.x + s * mine.v.x);
+      const candY = config.bossMineOrbitRadius * (c * mine.u.y + s * mine.v.y);
+      const candZ = config.bossMineOrbitRadius * (c * mine.u.z + s * mine.v.z);
+      let minDist = Infinity;
+      for (let j = 0; j < i; j++) {
+        const prev = boss.mines[j];
+        if (!prev || prev.state !== 'orbit') continue;
+        const pc = Math.cos(prev.phase);
+        const ps = Math.sin(prev.phase);
+        const dx = candX - config.bossMineOrbitRadius * (pc * prev.u.x + ps * prev.v.x);
+        const dy = candY - config.bossMineOrbitRadius * (pc * prev.u.y + ps * prev.v.y);
+        const dz = candZ - config.bossMineOrbitRadius * (pc * prev.u.z + ps * prev.v.z);
+        const d = Math.hypot(dx, dy, dz);
+        if (d < minDist) minDist = d;
+      }
+      if (minDist > bestScore) {
+        bestScore = minDist;
+        bestPhase = a;
+      }
+    }
+    mine.phase = bestPhase;
     mine.state = 'orbit';
     mine.life = 0;
     mine.velocity.x = 0;
@@ -455,7 +500,10 @@ export function updateBoss(state: SimState, dt: number, config: SimConfig): void
   if (!boss.active || state.spawnHoldTimer > 0) return;
   if (boss.spawnAge < config.mineGrowDuration) {
     boss.spawnAge += dt;
-    if (boss.spawnAge < config.mineGrowDuration) return;
+    if (boss.spawnAge < config.mineGrowDuration) {
+      recomputeOrbitingMinePositions(boss, config);
+      return;
+    }
   }
   boss.age += dt;
   boss.angle += boss.orbitSpeed * dt;

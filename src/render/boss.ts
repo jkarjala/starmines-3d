@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { bossCurrentScale } from '../sim/boss';
+import { bossCurrentScale, bossMineCurrentRadius } from '../sim/boss';
 import type { SimConfig } from '../sim/config';
 import type { SimState } from '../sim/game';
 
@@ -11,7 +11,8 @@ export interface BossRenderer {
 // fly at the ship when launched. The sphere is a faint dark hull with
 // an orange wireframe, scaled by bossCurrentScale (growth plus the
 // shrink/expand phase). Mines are icosahedron hulls with red edges
-// and six axis spikes, built at config.bossMineRadius. No prev-pose
+// and six axis spikes, built at config.bossMineRadius and scaled by
+// bossMineCurrentRadius / bossMineRadius (growth only). No prev-pose
 // interpolation: positions come straight from the sim each frame.
 export function createBossRenderer(scene: THREE.Scene, config: SimConfig): BossRenderer {
   const radius = config.bossRadius;
@@ -96,6 +97,8 @@ export function createBossRenderer(scene: THREE.Scene, config: SimConfig): BossR
         group.visible = boss.active && mine.state !== 'inactive';
         if (!group.visible) continue;
         group.position.set(mine.position.x, mine.position.y, mine.position.z);
+        const scale = mineRadius > 0 ? bossMineCurrentRadius(boss, config) / mineRadius : 1;
+        group.scale.set(scale, scale, scale);
         // Slow tumble, phase-offset per pool slot so mines do not sync up.
         group.rotation.set(state.time * 0.5 + i * 1.7, state.time * 0.7 + i * 2.3, state.time * 0.3 + i * 0.9);
       }
