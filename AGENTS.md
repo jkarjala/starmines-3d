@@ -8,3 +8,4 @@
 - Keep `README.md` updates with usage and build instructions
 - Keep `ARCHITECTURE.md` updated whenever systems or entities change.
 - Verify every milestone with `npm run typecheck`, `npm test`, and `npm run build`.
+- For one-off file/text scripts, prefer `node -e` (already required by the project) over Python.

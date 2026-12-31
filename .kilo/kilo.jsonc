@@ -1,0 +1,12 @@
+{
+  "$schema": "https://kilo.ai",
+
+  "agent": {
+    "plan": {
+      "prompt": "Break every implementation plan into self-contained batches touching at most 2–3 files per batch (keep src/sim/ batches separate from src/render/ batches). Mark which batches are independent (can run in parallel) vs. dependent, and include exact file paths and target line ranges in the plan file.",
+    },
+    "code": {
+      "prompt": "When implementing a plan touching more than 3 files, do NOT read or edit all files in the main session. Group files into 2–3 file batches. Spawn parallel `general` subagents via the `task` tool for independent batches (up to 3 at once), and run dependent batches sequentially. Run `npm run typecheck && npm test` after each wave. Never call read on the same file more than twice in one session.",
+    },
+  },
+}
