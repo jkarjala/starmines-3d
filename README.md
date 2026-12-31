@@ -5,14 +5,31 @@ Work-in-progress AI coding exercise which implements a full 3D six degrees of fr
 See the latest build in action in https://jkarjala.github.io/starmines-3d/.
 
 Coded using [Kilo Code](https://kilo.ai) extension in [VS Code](https://code.visualstudio.com/) with [Muse Glimmer 1.5](https://research.meta.ai/blog/muse-glimmer-1-5) local model
-running in [Basalt](https://basaltllm.com/) on [RTX 5090](https://www.nvidia.com/en-us/geforce/graphics-cards/50-series/rtx-5090/), with some design discussions in the free [Google AI mode chat](https://www.google.com/webhp) and paid M365 [Microsoft Copilot](https://www.microsoft.com/en-us/microsoft-copilot).
+running in [Basalt](https://basaltllm.com/) on [RTX 5090](https://www.nvidia.com/en-us/geforce/graphics-cards/50-series/rtx-5090/), with some design discussions in the free [Google AI mode chat](https://www.google.com/webhp) and paid M365 [Microsoft Copilot](https://www.microsoft.com/en-us/microsoft-copilot). The game implementation uses [Vite](https://vite.dev/), [TypeScript](https://www.typescriptlang.org/), and [Three.js](https://threejs.org/).
 
-This intro section is the only manually edited piece of content in this repository, and even here Kilo added the links :-) The new open models released December 2026 prove that the local models are now good enough for web game development, and likely many other tasks.
-Parallel game design brainstorming with an online chat is also useful, even though Kilo Plan mode is quite powerful now.
+This intro section is the only manually edited piece of content in this repository, and even here Kilo added the links :-)
+
+The new open models released December 2026 prove that the local models are now good enough for web game development, and likely many other tasks.
+
+Parallel game design brainstorming with an online chat is also useful, even though Glimmer in
+Kilo Plan mode is quite powerful now. Given a fairly vague prompt it asks the right questions
+with good answer proposals and produces an effective implementation plan. I had Google review
+a few rather complex Kilo plans and it rarely found anything to change in them.
+
+Timeline of discoveries..
+
+Dec 23, 2026:
+
+Project started, brainstormed the first two milestones in Google Chat.
+No time for coding during Dec 24-25 holidays, flight model tuning continued Dec 26-27..
+
+Dec 28, 2026:
 
 The 128k token context size started to fill up when adding the two hunters in a single plan, continuing the plan in
 a couple of new sessions completed the plan implementation. At this point of time, ~7100 LOC game and
 ~4100 LOC tests; ~420 kB source size.
+
+Dec 29, 2026:
 
 After hunters, the boss integration plan started looping without apparent progress. Prompting Kilo to implement only the sim
 section and its tests in a new session, it completed successfully, then in another new session the plan implementation
@@ -22,7 +39,12 @@ With the hunters and boss in place, the code base is large enough that even fair
 like pickup logic change failed if a plan was not created separately, "code" agent implemented things blindly
 and did some bad choices. Separate Plan produced a nice tidy fix after a few confirming questions.
 
-The game implementation uses [Vite](https://vite.dev/), [TypeScript](https://www.typescriptlang.org/), and [Three.js](https://threejs.org/).
+Dec 31, 2026:
+
+After optimizing the Kilo/Glimmer/Basalt configuration (see .kilo folder), a complex plan to enhance the enemy behavior and wave
+spawn logic succeeded in one session without issues, even using parallel subagents. ~8250/5200 LOC, ~515kB.
+
+This is now quite good local AI coding system. I am starting to belive it when Google says Glimmer 1.5 NVFP4 is pretty comparable to, if not even better than, GPT-5.6 Luna in capability and speed.
 
 ## Run
 
