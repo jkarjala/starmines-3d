@@ -229,8 +229,10 @@ spent, no score), bolt–ship and ship–hunter (first hit per step,
 shared `damageShip` path, god mode deactivates the hunter/bolt only),
 hunter–mine (mine destroyed, hunter survives), bolt–mine (both
 spent). Aiming (`raycastAim`) tests hunters at their current growing
-radius (`enemyCurrentRadius`) and reports `AimResult.enemyIndex`; the HUD reticle turns red and the
-sightline highlights on a hunter hit. Rendered by
+radius (`enemyCurrentRadius`) and reports `AimResult.enemyIndex`; the HUD reticle
+turns red and the sightline highlights only on a PIP lock
+(`input.pipLocked`, see PIP 1/PIP 2 below), not on a raw hit on the hunter's
+current position. Rendered by
 `src/render/enemies.ts` (pooled wireframes, orange skirmishers as
 discs with a front dome and 12 rim spikes, magenta lancers as
 half-radius spheres with 8 cube-corner spikes, magenta bolts; the
@@ -327,8 +329,10 @@ its velocity, and awards `bossScore` (1000) — the only boss score.
 Aiming (`raycastAim`) tests the boss sphere at `bossCurrentRadius` and
 launched mines at `bossMineRadius * MINE_HIT_RADIUS_SCALE`, reporting
 `AimResult.bossHit` / `InputState.aimHitBoss`; the HUD reticle turns red
-and the sightline highlights (orange, at the boss sphere or the launched
-mine) on a boss hit. Rendered by `src/render/boss.ts` (orange wireframe
+and the sightline highlights only on a PIP lock (`input.pipLocked`, see
+PIP 1/PIP 2 below), at the predicted centre in the `pipKind` colour
+(`0xff8800` for `boss`/`launched`), not on a raw hit on the boss sphere
+or launched mine's current position. Rendered by `src/render/boss.ts` (orange wireframe
 sphere scaled by `bossCurrentScale`, plus a pool of 16 spiky red
 icosahedron mines with six axis spikes, scaled by
 `bossMineCurrentRadius / bossMineRadius`, tumbling from `state.time`; no
@@ -441,18 +445,71 @@ against active mines and the arena walls (clamped to 108 u, the max
 laser range), and `InputState.aimDir` is set from the ship nose toward
 that hit point, clamped to a 35° cone of ship forward. Lasers fire
 along `aimDir` (`src/sim/lasers.ts`), so the HUD reticle, the 3D
-sightline, and fired bolts all converge on the same spot. The DOM HUD
+sightline, and fired bolts all converge on the same spot.
+
+**PIP 1 / PIP 2 (predictive lead indicator).** PIP 1 is the existing
+camera-ray reticle pip above. PIP 2 is a single secondary marker
+(`src/render/pip.ts`) at a shootable mover's predicted intercept
+position, shown always-on independently of the L sightline toggle,
+gated only by `input.locked && !state.dying && !state.gameOver &&
+input.pipActive`. Selection runs in `updateAim` (`src/main.ts`) over
+shootable movers only — active mines, active hunters, the boss
+sphere, launched boss mines (`state === 'launched'`), and active
+enemy bolts; orbiting boss mines, pickup pods, and inactive entities
+are excluded. Each candidate is predicted with first-order
+`computeLeadTarget` from the ship nose (`position + forward * 2.0`)
+at `config.laserSpeed` (90 u/s), with no bob-phase advance,
+growth-to-arrival, or quadratic refinement. A candidate is rejected
+if its predicted centre is beyond `MAX_LASER_RANGE` (108), outside
+the outer box, or fails `hasLineOfSight(nose, predictedCentre,
+config.arena.coreHalf)`; among the survivors, the angularly closest
+whose predicted centre lies within `PIP_CONE_ANGLE` (10°) of the
+camera ray through the reticle is kept, tie-broken by nearer to the
+nose. The result is written to the `pip*` fields of `InputState`
+(`pipActive`, `pipLocked`, `pipKind`, `pipIndex` — pool index, `-1`
+for the boss sphere — `pipPosition` predicted centre, `pipRadius`,
+and `pipCurrentPosition`, the target's current effective centre,
+bobbed for mines). `pipKind` is `'mine' | 'skirmisher' | 'lancer' |
+'boss' | 'launched' | 'bolt'` — hunters are split directly by
+`enemy.kind`, so renderers colour by `pipKind` alone and never index
+`state.enemies[pipIndex]`. Lock requires both the reticle ray
+(`rayPredictedSphere`, `src/render/aim.ts`) to hit the predicted
+sphere and the unclamped nose→`pipPosition` angle to be
+`<= AIM_CONE_MAX_ANGLE` (35°); a hit on a target's current position
+no longer locks. On lock, `aimTargetPoint` becomes `pipPosition`
+itself (the predicted centre, not the sphere entry point) and
+`aimDir` is the nose→centre direction clamped to 35°, so locked
+shots aim dead-centre. The raw `raycastAim` still populates
+`aimHitMine`/`aimHitEnemy`/`aimHitBoss` (and their indices), but
+those no longer drive any lock feedback: the reticle, sightline
+highlight, and lock chirp are keyed on `pipLocked` only. PIP 2
+renders a small fixed-size hollow cone (0.35 u radius, open-ended
+wireframe, tip oriented along the target's velocity — the lead
+vector `pipPosition - pipCurrentPosition` — deliberately not scaled
+to `pipRadius`, which duplicated the target's silhouette) at the
+predicted centre plus a dashed line from the current centre
+(`pipCurrentPosition`) to the
+predicted centre, dim (opacity 0.35) unlocked and bright (0.9)
+locked, always cyan (`0x00ffff`) unlocked and red (`0xff2244`)
+locked, regardless of `pipKind`. Accepted
+first-order limitation: steering hunters and the curving boss orbit
+are best-effort constant-velocity predictions.
+
+The DOM HUD
 (`src/render/hud.ts`) shows a fixed center-screen nose dot plus a neon
 circular reticle at the cursor offset (up to 35% of the smaller
-viewport dimension), turning red on a mine hit. The 3D sightline
+viewport dimension), turning red on a PIP lock (`input.pipLocked`).
+The 3D sightline
 (`src/render/sightline.ts`) draws the laser line from the nose
 (interpolated render pose — the same pose as the ship mesh and
 camera, so it stays attached to the rendered nose between sim ticks)
 to `aimTargetPoint` when pointer-locked; it is hidden by default and
 toggled for debugging with key L (`InputState.showSightline`, not
-listed in on-screen controls). When the line hits a
-mine it brightens in mine red and a wireframe sphere at the mine's
-bobbed center (hit radius) highlights the target. Laser bolts are likewise interpolated between the previous
+listed in on-screen controls). On a PIP lock only
+(`input.pipLocked && input.pipActive`) it brightens in the `pipKind`
+colour and a small fixed-size sphere (0.35 u, matching PIP 2) at
+`pipPosition` highlights the predicted centre; otherwise the line is
+plain cyan with no highlight. Laser bolts are likewise interpolated between the previous
 and current sim tick (`src/render/lasers.ts`, previous positions
 snapshotted in `main.ts` before each step): holding them at the latest
 tick would freeze them for several render frames at high refresh
@@ -490,9 +547,11 @@ no-op. `M` toggles mute via the master gain.
 - Lasers (`step()`, `flags.laserFired`): square wave dropping
   920 → 180 Hz over 0.14 s, panned from the nose (2 u ahead of the
   ship, so centered and full gain at the listener).
-- Laser lock chirps (`sync()`, `input.aimHitMine`): dual-tone sine
-  chirp (880 → 1318.5 Hz) on lock acquisition, repeated every 0.4 s
-  while held.
+- Laser lock chirps (`sync()`, `input.locked && input.pipLocked`):
+  dual-tone sine chirp (880 → 1318.5 Hz) on lock acquisition,
+  repeated every 0.4 s while held. Keyed on PIP lock for every
+  `pipKind` (mines, hunters, boss, launched mines, and bolts), not
+  on `input.aimHitMine` or mines only.
 - Wall-bounce thumps (`step()`, `flags.wallBounceSpeed`): FM sine
   carrier/modulator (ratio 3.01); pitch, modulation depth, gain, and
   duration scale with the ship's largest pre-reflection velocity

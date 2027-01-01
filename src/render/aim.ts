@@ -110,6 +110,31 @@ function raySphere(
   return t;
 }
 
+// Ray vs a predicted sphere at (cx, cy, cz) with radius r, guarded by
+// the arena: returns Infinity when the sphere entry is not finite, when
+// it is at or beyond the outer-box exit, or when a core entry (t > EPS)
+// lies at or before the sphere entry. An origin inside the core does not
+// block, mirroring raycastAim. Returns t (0 if the origin is inside the
+// sphere) otherwise.
+export function rayPredictedSphere(
+  origin: Vec3,
+  dir: Vec3,
+  cx: number,
+  cy: number,
+  cz: number,
+  r: number,
+  config: SimConfig,
+): number {
+  const t = raySphere(origin, dir, cx, cy, cz, r);
+  if (!Number.isFinite(t)) return Infinity;
+  const arena = config.arena;
+  const outerT = rayBox(origin, dir, arena.outerHalf, false);
+  if (t >= outerT) return Infinity;
+  const coreT = rayBox(origin, dir, arena.coreHalf, true);
+  if (coreT > EPS && t >= coreT) return Infinity;
+  return t;
+}
+
 // Optional out-param: index of the mine / hunter hit, or -1 for an
 // arena hit. Only the nearest hit is reported. `bossHit` is true when
 // the nearest hit is the boss sphere or a launched boss mine.

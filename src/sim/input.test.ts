@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyTouchStick, clearTransientInput, createInputState, isTap, resetInputState } from './input';
+import { PIP_CONE_ANGLE, applyTouchStick, clearTransientInput, createInputState, isTap, resetInputState } from './input';
 
 describe('InputState sightline debug flag', () => {
   it('laser sight is hidden by default', () => {
@@ -148,6 +148,70 @@ describe('isTap', () => {
 
   it('0 ms / 0 px is a tap', () => {
     expect(isTap(0, 0)).toBe(true);
+  });
+});
+
+describe('InputState PIP 2 fields', () => {
+  it('defaults pip fields to inactive with zero vectors', () => {
+    const input = createInputState();
+    expect(input.pipActive).toBe(false);
+    expect(input.pipLocked).toBe(false);
+    expect(input.pipKind).toBe('mine');
+    expect(input.pipIndex).toBe(-1);
+    expect(input.pipPosition).toEqual({ x: 0, y: 0, z: 0 });
+    expect(input.pipRadius).toBe(0);
+    expect(input.pipCurrentPosition).toEqual({ x: 0, y: 0, z: 0 });
+    expect(PIP_CONE_ANGLE).toBe((10 * Math.PI) / 180);
+  });
+
+  it('resetInputState clears all pip fields', () => {
+    const input = createInputState();
+    input.pipActive = true;
+    input.pipLocked = true;
+    input.pipKind = 'lancer';
+    input.pipIndex = 3;
+    input.pipPosition.x = 1;
+    input.pipPosition.y = 2;
+    input.pipPosition.z = 3;
+    input.pipRadius = 1.5;
+    input.pipCurrentPosition.x = 4;
+    input.pipCurrentPosition.y = 5;
+    input.pipCurrentPosition.z = 6;
+
+    resetInputState(input);
+
+    expect(input.pipActive).toBe(false);
+    expect(input.pipLocked).toBe(false);
+    expect(input.pipKind).toBe('mine');
+    expect(input.pipIndex).toBe(-1);
+    expect(input.pipPosition).toEqual({ x: 0, y: 0, z: 0 });
+    expect(input.pipRadius).toBe(0);
+    expect(input.pipCurrentPosition).toEqual({ x: 0, y: 0, z: 0 });
+  });
+
+  it('clearTransientInput clears pipActive/pipLocked only', () => {
+    const input = createInputState();
+    input.pipActive = true;
+    input.pipLocked = true;
+    input.pipKind = 'skirmisher';
+    input.pipIndex = 2;
+    input.pipPosition.x = 1;
+    input.pipPosition.y = 2;
+    input.pipPosition.z = 3;
+    input.pipRadius = 0.8;
+    input.pipCurrentPosition.x = 4;
+    input.pipCurrentPosition.y = 5;
+    input.pipCurrentPosition.z = 6;
+
+    clearTransientInput(input);
+
+    expect(input.pipActive).toBe(false);
+    expect(input.pipLocked).toBe(false);
+    expect(input.pipKind).toBe('skirmisher');
+    expect(input.pipIndex).toBe(2);
+    expect(input.pipPosition).toEqual({ x: 1, y: 2, z: 3 });
+    expect(input.pipRadius).toBe(0.8);
+    expect(input.pipCurrentPosition).toEqual({ x: 4, y: 5, z: 6 });
   });
 });
 

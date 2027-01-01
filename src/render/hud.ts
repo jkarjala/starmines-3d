@@ -33,8 +33,9 @@ export function reticleToNdc(
 // DOM HUD: pause/game-over overlays plus the virtual gimbal cursor.
 // A fixed center-screen nose dot marks ship forward; a neon circular
 // reticle moves with (aimX, aimY) — up to 35% of the smaller viewport
-// dimension from center — and turns red when the chase-camera ray
-// hits a mine (input.aimHitMine, computed in main.ts).
+// dimension from center — and turns red on a PIP 2 lock
+// (input.pipLocked, computed in main.ts), not on a raw aimHit* hit on
+// a target's current position.
 export function createHud(config: SimConfig): Hud {
   const pauseOverlay = document.getElementById('pause-overlay');
   const gameOverOverlay = document.getElementById('game-over-overlay');
@@ -107,7 +108,7 @@ export function createHud(config: SimConfig): Hud {
       const maxOffset = Math.min(window.innerWidth, window.innerHeight) * RETICLE_MAX_FRACTION;
       reticle.style.left = `${window.innerWidth / 2 + input.aimX * maxOffset}px`;
       reticle.style.top = `${window.innerHeight / 2 - input.aimY * maxOffset}px`;
-      reticle.classList.toggle('hit', input.aimHitMine || input.aimHitEnemy || input.aimHitBoss);
+      reticle.classList.toggle('hit', input.pipLocked);
     },
   };
 }

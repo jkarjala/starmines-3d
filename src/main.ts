@@ -16,14 +16,20 @@ import { createPickupRenderer } from './render/pickups';
 import { createScene } from './render/scene';
 import { createShipRenderer } from './render/ship';
 import { createSightline } from './render/sightline';
+import { createPip } from './render/pip';
 import { createParticleRenderer } from './render/particles';
-import { raycastAim } from './render/aim';
+import { rayPredictedSphere, raycastAim } from './render/aim';
 import type { AimResult } from './render/aim';
 import { DEFAULT_CONFIG } from './sim/config';
 import { parseDebugHash } from './sim/debug';
 import { createSimState, debugAdvanceWave, resetSim, stepSim } from './sim/game';
-import { AIM_CONE_MAX_ANGLE, MAX_LASER_RANGE } from './sim/input';
+import { bossCurrentRadius } from './sim/boss';
+import { enemyCurrentRadius, hasLineOfSight } from './sim/enemies';
+import { AIM_CONE_MAX_ANGLE, MAX_LASER_RANGE, PIP_CONE_ANGLE } from './sim/input';
 import { clearTransientInput, createInputState } from './sim/input';
+import type { InputState } from './sim/input';
+import { MINE_BOB_AMPLITUDE, MINE_HIT_RADIUS_SCALE, mineCurrentRadius } from './sim/mines';
+import { computeLeadTarget } from './sim/vec3';
 import type { Vec3 } from './sim/vec3';
 
 const config = DEFAULT_CONFIG;
@@ -48,6 +54,7 @@ const pickupRenderer = createPickupRenderer(scene, config);
 const chaseCamera = createChaseCamera(camera, config.arena);
 const hud = createHud(config);
 const sightline = createSightline(scene, config);
+const pip = createPip(scene, config);
 const particleRenderer = createParticleRenderer(scene, camera);
 
 const pointerLockInput = new PointerLockInput();
@@ -268,13 +275,74 @@ const aimDirPlain: Vec3 = { x: 0, y: 0, z: 0 };
 const aimHit: Vec3 = { x: 0, y: 0, z: 0 };
 const aimResult: AimResult = { mineIndex: -1, enemyIndex: -1, bossHit: false };
 const aimNdcPoint = { x: 0, y: 0 };
+const pipCandidate: Vec3 = { x: 0, y: 0, z: 0 };
+const pipTargetPos: Vec3 = { x: 0, y: 0, z: 0 };
+const pipToPredicted: Vec3 = { x: 0, y: 0, z: 0 };
+const pipNose: Vec3 = { x: 0, y: 0, z: 0 };
+const pipBest: { cos: number; dist: number; active: boolean } = { cos: -Infinity, dist: Infinity, active: false };
+
+// Evaluate one PIP 2 candidate whose effective (bobbed, for mines) centre
+// is already in pipTargetPos. Predicts with computeLeadTarget from the
+// nose, applies the range / arena / line-of-sight / 10° cone rejections,
+// and keeps the angularly closest candidate (largest cos; tie-break by
+// smaller nose distance). No allocations.
+function considerPipCandidate(
+  input: InputState,
+  velocity: Vec3,
+  radius: number,
+  kind: InputState['pipKind'],
+  index: number,
+): void {
+  computeLeadTarget(pipCandidate, pipTargetPos, velocity, pipNose, config.laserSpeed);
+  const noseDx = pipCandidate.x - pipNose.x;
+  const noseDy = pipCandidate.y - pipNose.y;
+  const noseDz = pipCandidate.z - pipNose.z;
+  const noseDist = Math.sqrt(noseDx * noseDx + noseDy * noseDy + noseDz * noseDz);
+  if (noseDist > MAX_LASER_RANGE) return;
+  if (
+    Math.abs(pipCandidate.x) > config.arena.outerHalf.x ||
+    Math.abs(pipCandidate.y) > config.arena.outerHalf.y ||
+    Math.abs(pipCandidate.z) > config.arena.outerHalf.z
+  ) return;
+  if (!hasLineOfSight(pipNose, pipCandidate, config.arena.coreHalf)) return;
+  pipToPredicted.x = pipCandidate.x - aimOrigin.x;
+  pipToPredicted.y = pipCandidate.y - aimOrigin.y;
+  pipToPredicted.z = pipCandidate.z - aimOrigin.z;
+  const rayDistSq = pipToPredicted.x * pipToPredicted.x + pipToPredicted.y * pipToPredicted.y + pipToPredicted.z * pipToPredicted.z;
+  if (rayDistSq < 1e-12) return;
+  const cos = (aimDirPlain.x * pipToPredicted.x + aimDirPlain.y * pipToPredicted.y + aimDirPlain.z * pipToPredicted.z) / Math.sqrt(rayDistSq);
+  if (cos < Math.cos(PIP_CONE_ANGLE)) return;
+  if (!(cos > pipBest.cos + 1e-9 || (Math.abs(cos - pipBest.cos) <= 1e-9 && noseDist < pipBest.dist))) return;
+  pipBest.cos = cos;
+  pipBest.dist = noseDist;
+  pipBest.active = true;
+  input.pipPosition.x = pipCandidate.x;
+  input.pipPosition.y = pipCandidate.y;
+  input.pipPosition.z = pipCandidate.z;
+  input.pipRadius = radius;
+  input.pipKind = kind;
+  input.pipIndex = index;
+  input.pipCurrentPosition.x = pipTargetPos.x;
+  input.pipCurrentPosition.y = pipTargetPos.y;
+  input.pipCurrentPosition.z = pipTargetPos.z;
+  input.pipActive = true;
+}
 
 function updateAim(position: THREE.Vector3, orientation: THREE.Quaternion): void {
-  if (!input.locked) return;
+  if (!input.locked) {
+    input.pipActive = false;
+    input.pipLocked = false;
+    input.pipIndex = -1;
+    input.pipRadius = 0;
+    return;
+  }
   aimForward.set(0, 0, -1).applyQuaternion(orientation);
   const noseX = position.x + aimForward.x * 2.0;
   const noseY = position.y + aimForward.y * 2.0;
   const noseZ = position.z + aimForward.z * 2.0;
+  pipNose.x = noseX;
+  pipNose.y = noseY;
+  pipNose.z = noseZ;
 
   // Camera not yet placed (first frame): fall back to straight ahead.
   if (camera.position.lengthSq() < 1e-9) {
@@ -289,6 +357,10 @@ function updateAim(position: THREE.Vector3, orientation: THREE.Quaternion): void
     input.aimDir.x = aimForward.x;
     input.aimDir.y = aimForward.y;
     input.aimDir.z = aimForward.z;
+    input.pipActive = false;
+    input.pipLocked = false;
+    input.pipIndex = -1;
+    input.pipRadius = 0;
     return;
   }
 
@@ -341,6 +413,85 @@ function updateAim(position: THREE.Vector3, orientation: THREE.Quaternion): void
     input.aimHitEnemyIndex = -1;
     input.aimHitBoss = false;
   }
+
+  // PIP 2 selection: predicted intercept of the shootable mover angularly
+  // closest to the reticle ray, in fixed mines -> enemies -> boss ->
+  // launched boss mines -> enemy bolts order.
+  input.pipActive = false;
+  input.pipLocked = false;
+  input.pipIndex = -1;
+  input.pipRadius = 0;
+  input.pipCurrentPosition.x = 0;
+  input.pipCurrentPosition.y = 0;
+  input.pipCurrentPosition.z = 0;
+  pipBest.cos = -Infinity;
+  pipBest.dist = Infinity;
+  pipBest.active = false;
+
+  for (let i = 0; i < state.mines.length; i++) {
+    const mine = state.mines[i];
+    if (!mine || !mine.active) continue;
+    const bob = Math.sin(mine.bobPhase) * MINE_BOB_AMPLITUDE;
+    pipTargetPos.x = mine.position.x + mine.bobAxis.x * bob;
+    pipTargetPos.y = mine.position.y + mine.bobAxis.y * bob;
+    pipTargetPos.z = mine.position.z + mine.bobAxis.z * bob;
+    considerPipCandidate(input, mine.velocity, mineCurrentRadius(mine, config) * MINE_HIT_RADIUS_SCALE, 'mine', i);
+  }
+  for (let i = 0; i < state.enemies.length; i++) {
+    const enemy = state.enemies[i];
+    if (!enemy || !enemy.active) continue;
+    pipTargetPos.x = enemy.position.x;
+    pipTargetPos.y = enemy.position.y;
+    pipTargetPos.z = enemy.position.z;
+    considerPipCandidate(input, enemy.velocity, enemyCurrentRadius(enemy, config), enemy.kind, i);
+  }
+  if (state.boss.active) {
+    pipTargetPos.x = state.boss.position.x;
+    pipTargetPos.y = state.boss.position.y;
+    pipTargetPos.z = state.boss.position.z;
+    considerPipCandidate(input, state.boss.velocity, bossCurrentRadius(state.boss, config), 'boss', -1);
+  }
+  for (let i = 0; i < state.boss.mines.length; i++) {
+    const bossMine = state.boss.mines[i];
+    if (!bossMine || bossMine.state !== 'launched') continue;
+    pipTargetPos.x = bossMine.position.x;
+    pipTargetPos.y = bossMine.position.y;
+    pipTargetPos.z = bossMine.position.z;
+    considerPipCandidate(input, bossMine.velocity, config.bossMineRadius * MINE_HIT_RADIUS_SCALE, 'launched', i);
+  }
+  for (let i = 0; i < state.enemyBolts.length; i++) {
+    const bolt = state.enemyBolts[i];
+    if (!bolt || !bolt.active) continue;
+    pipTargetPos.x = bolt.position.x;
+    pipTargetPos.y = bolt.position.y;
+    pipTargetPos.z = bolt.position.z;
+    considerPipCandidate(input, bolt.velocity, config.enemyBoltRadius, 'bolt', i);
+  }
+
+  // Lock test: only when the unclamped nose -> predicted-centre direction
+  // is within the forward cone and the reticle ray hits the predicted
+  // sphere. On lock, aim at the predicted centre itself (not the sphere
+  // entry point) so shots hit dead-centre.
+  if (input.pipActive) {
+    pipToPredicted.x = input.pipPosition.x - pipNose.x;
+    pipToPredicted.y = input.pipPosition.y - pipNose.y;
+    pipToPredicted.z = input.pipPosition.z - pipNose.z;
+    const noseDistSq = pipToPredicted.x * pipToPredicted.x + pipToPredicted.y * pipToPredicted.y + pipToPredicted.z * pipToPredicted.z;
+    if (noseDistSq >= 1e-12) {
+      const noseDist = Math.sqrt(noseDistSq);
+      const cosAngle = Math.max(-1, Math.min(1, (aimForward.x * pipToPredicted.x + aimForward.y * pipToPredicted.y + aimForward.z * pipToPredicted.z) / noseDist));
+      if (Math.acos(cosAngle) <= AIM_CONE_MAX_ANGLE) {
+        const t = rayPredictedSphere(aimOrigin, aimDirPlain, input.pipPosition.x, input.pipPosition.y, input.pipPosition.z, input.pipRadius, config);
+        if (Number.isFinite(t)) {
+          input.pipLocked = true;
+          aimHit.x = input.pipPosition.x;
+          aimHit.y = input.pipPosition.y;
+          aimHit.z = input.pipPosition.z;
+        }
+      }
+    }
+  }
+
   input.aimTargetPoint.x = aimHit.x;
   input.aimTargetPoint.y = aimHit.y;
   input.aimTargetPoint.z = aimHit.z;
@@ -435,6 +586,7 @@ function frame(now: number): void {
   hud.sync(state, input);
   coreHud.sync(state);
   sightline.sync(renderPos, renderQuat, state, input);
+  pip.sync(state, input);
   particleRenderer.sync(state, frameDt);
   renderer.render(scene, camera);
 }

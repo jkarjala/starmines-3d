@@ -29,6 +29,10 @@ export const AIM_DEADZONE = 0.06;
 // always fire forward within this cone (enforced in main.ts).
 export const AIM_CONE_MAX_ANGLE = (35 * Math.PI) / 180;
 
+// Cone around the camera ray through the reticle within which a mover's
+// predicted centre may be selected as PIP 2 (see PIP 2 fields below).
+export const PIP_CONE_ANGLE = (10 * Math.PI) / 180;
+
 // Max laser travel: laserLife * laserSpeed (1.2 s * 90 u/s).
 export const MAX_LASER_RANGE = 108;
 
@@ -67,6 +71,15 @@ export interface InputState {
   aimHitEnemyIndex: number;
   // Whether the camera ray hit the boss sphere or a launched boss mine.
   aimHitBoss: boolean;
+  // PIP 2 (predictive lead indicator) fields, selected in main.ts:updateAim.
+  pipActive: boolean; // a PIP 2 was selected this updateAim call
+  pipLocked: boolean; // reticle ray hits the selected PIP's predicted sphere
+  pipKind: 'mine' | 'skirmisher' | 'lancer' | 'boss' | 'launched' | 'bolt';
+  pipIndex: number; // pool index; -1 for the boss sphere
+  pipPosition: Vec3; // predicted centre
+  pipRadius: number; // hit radius at prediction
+  pipCurrentPosition: Vec3; // targeted object's current effective centre
+  // (bobbed for mines); dashed-line start
   locked: boolean;
   // Set on first touch (see src/input/touchInput.ts); used only for the
   // controls-hint text swap.
@@ -96,6 +109,13 @@ export function createInputState(): InputState {
     aimHitEnemy: false,
     aimHitEnemyIndex: -1,
     aimHitBoss: false,
+    pipActive: false,
+    pipLocked: false,
+    pipKind: 'mine',
+    pipIndex: -1,
+    pipPosition: { x: 0, y: 0, z: 0 },
+    pipRadius: 0,
+    pipCurrentPosition: { x: 0, y: 0, z: 0 },
     locked: false,
     touchMode: false,
   };
@@ -127,6 +147,17 @@ export function resetInputState(input: InputState): void {
   input.aimHitEnemy = false;
   input.aimHitEnemyIndex = -1;
   input.aimHitBoss = false;
+  input.pipActive = false;
+  input.pipLocked = false;
+  input.pipKind = 'mine';
+  input.pipIndex = -1;
+  input.pipPosition.x = 0;
+  input.pipPosition.y = 0;
+  input.pipPosition.z = 0;
+  input.pipRadius = 0;
+  input.pipCurrentPosition.x = 0;
+  input.pipCurrentPosition.y = 0;
+  input.pipCurrentPosition.z = 0;
   input.locked = false;
   input.touchMode = false;
 }
@@ -149,6 +180,8 @@ export function clearTransientInput(input: InputState): void {
   input.aimX = 0;
   input.aimY = 0;
   input.aimHitBoss = false;
+  input.pipActive = false;
+  input.pipLocked = false;
 }
 
 // Accumulate one mouse movement into the virtual cursor and clamp the

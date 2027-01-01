@@ -145,7 +145,8 @@ all mines, hunters, and the boss advances to the next wave. Score and
 wave are displayed as 3D text and hull as miniature ship icons (one
 per hull point) on all six inner core walls.
 A faint 3D sightline shows the laser path to the first point it will hit
-(a mine or a wall) and highlights a targeted mine.
+(a mine or a wall) and highlights a target's predicted intercept
+position only when the reticle locks onto it.
 
 Active hunter enemies join from wave 5 (one Tier-1 skirmisher), per
 the wave table above. Orange Skirmishers (radius 1.4, base +300)
@@ -161,7 +162,8 @@ are thin discs with a front dome and radial rim spikes; lancers
 are small balls with spikes on their corners. Hunters grow in
 place like mines, starting tiny and reaching full size over a
 second before moving. Hunters destroy mines they touch, and their
-bolts can be shot down. Aiming at a hunter turns the reticle red,
+bolts can be shot down. Locking the reticle onto a hunter's
+predicted intercept position turns the reticle red,
 and a low alarm sounds when one is near.
 
 Bosses appear on every 4th wave (4, 8, 12, …), alone with no mines

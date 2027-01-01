@@ -6,7 +6,7 @@ import { createEnemies } from '../sim/enemies';
 import type { Enemy } from '../sim/enemies';
 import type { Mine } from '../sim/mines';
 import { createVec3 } from '../sim/vec3';
-import { raycastAim } from './aim';
+import { rayPredictedSphere, raycastAim } from './aim';
 import type { AimResult } from './aim';
 
 function makeMine(x: number, y: number, z: number, overrides: Partial<Mine> = {}): Mine {
@@ -205,5 +205,32 @@ describe('raycastAim', () => {
     const { hit, out } = aim({ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: -1 });
     expect(hit).toBe(true);
     expect(out).toEqual({ x: 0, y: 0, z: -40 });
+  });
+});
+
+describe('rayPredictedSphere', () => {
+  const origin = { x: 0, y: 0, z: 28 };
+  const dir = { x: 0, y: 0, z: -1 };
+
+  it('hits a predicted sphere dead-centre', () => {
+    expect(rayPredictedSphere(origin, dir, 0, 0, 20, 2, DEFAULT_CONFIG)).toBe(6);
+  });
+
+  it('misses an off-axis predicted sphere', () => {
+    expect(rayPredictedSphere(origin, dir, 3, 0, 20, 2, DEFAULT_CONFIG)).toBe(Infinity);
+  });
+
+  it('is blocked when the core lies between origin and sphere', () => {
+    // Sphere entry t=26, core entry t=18.
+    expect(rayPredictedSphere(origin, dir, 0, 0, 0, 2, DEFAULT_CONFIG)).toBe(Infinity);
+  });
+
+  it('is blocked when the sphere is beyond the outer wall', () => {
+    // Sphere entry t=71, outer-box exit t=68.
+    expect(rayPredictedSphere(origin, dir, 0, 0, -45, 2, DEFAULT_CONFIG)).toBe(Infinity);
+  });
+
+  it('returns Infinity when the sphere is behind the origin', () => {
+    expect(rayPredictedSphere(origin, dir, 0, 0, 35, 1, DEFAULT_CONFIG)).toBe(Infinity);
   });
 });

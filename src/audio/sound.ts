@@ -512,7 +512,7 @@ export function createSoundEngine(config: SimConfig): SoundEngine {
 
     sync(state: SimState, input: InputState): void {
       if (!ctx) {
-        prevLocked = input.aimHitMine;
+        prevLocked = input.pipLocked;
         return;
       }
       if (input.locked) resumeIfSuspended();
@@ -597,7 +597,7 @@ export function createSoundEngine(config: SimConfig): SoundEngine {
       }
 
       // Laser lock chirps.
-      const locked = input.locked && input.aimHitMine;
+      const locked = input.locked && input.pipLocked;
       const sinceLast = lastLockChirpAt < 0 ? Number.POSITIVE_INFINITY : t - lastLockChirpAt;
       if (!muted && shouldPlayLockChirp(prevLocked, locked, sinceLast)) {
         playLockChirp();
