@@ -10,7 +10,8 @@ export interface BossRenderer {
 // Boss sphere plus a pool of spiky wireframe mines that orbit it and
 // fly at the ship when launched. The sphere is a faint dark hull with
 // an orange wireframe, scaled by bossCurrentScale (growth plus the
-// shrink/expand phase). Mines are icosahedron hulls with red edges
+// shrink/expand phase). An inner core sphere sits at its centre:
+// orange normally, white while the boss is enraged. Mines are icosahedron hulls with red edges
 // and six axis spikes, built at config.bossMineRadius and scaled by
 // bossMineCurrentRadius / bossMineRadius (growth only). No prev-pose
 // interpolation: positions come straight from the sim each frame.
@@ -26,13 +27,24 @@ export function createBossRenderer(scene: THREE.Scene, config: SimConfig): BossR
   const wireMaterial = new THREE.LineBasicMaterial({ color: 0xff8800, transparent: true, opacity: 0.95 });
   const sphereGeometry = new THREE.SphereGeometry(radius, 24, 18);
   const wireGeometry = new THREE.WireframeGeometry(sphereGeometry);
+  // Inner core: orange normally, white (0xffffff) while enraged.
+  const coreMaterial = new THREE.MeshBasicMaterial({
+    color: 0xff8800,
+    transparent: true,
+    opacity: 0.9,
+    depthWrite: false,
+  });
+  const coreGeometry = new THREE.SphereGeometry(radius * 0.35, 20, 14);
 
   const bossGroup = new THREE.Group();
   const hull = new THREE.Mesh(sphereGeometry, hullMaterial);
   hull.renderOrder = 0;
   bossGroup.add(hull);
+  const core = new THREE.Mesh(coreGeometry, coreMaterial);
+  core.renderOrder = 1;
+  bossGroup.add(core);
   const wire = new THREE.LineSegments(wireGeometry, wireMaterial);
-  wire.renderOrder = 1;
+  wire.renderOrder = 2;
   bossGroup.add(wire);
   bossGroup.visible = false;
   scene.add(bossGroup);
@@ -89,6 +101,7 @@ export function createBossRenderer(scene: THREE.Scene, config: SimConfig): BossR
         bossGroup.position.set(boss.position.x, boss.position.y, boss.position.z);
         const scale = radius > 0 ? bossCurrentScale(boss, config) : 1;
         bossGroup.scale.set(scale, scale, scale);
+        coreMaterial.color.setHex(boss.enraged ? 0xffffff : 0xff8800);
       }
       for (let i = 0; i < mineGroups.length; i++) {
         const group = mineGroups[i];

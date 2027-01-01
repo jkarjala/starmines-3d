@@ -651,6 +651,154 @@ describe('enrage', () => {
   });
 });
 
+describe('enraged boss bolt shooting', () => {
+  // Pin the boss at bossCoreOrbitRadius along +Z (orbitSpeed 0, angle 0),
+  // so updateBoss recomputes the same position every tick. Ship at
+  // (0, 0, 28) is then 6 u away with clear line of sight.
+  function stationaryEnragedBoss(wave = 12): SimState {
+    const state = grownBoss(wave);
+    state.boss.enraged = true;
+    state.boss.orbitU = { x: 0, y: 0, z: 1 };
+    state.boss.orbitV = { x: 1, y: 0, z: 0 };
+    state.boss.orbitSpeed = 0;
+    state.boss.angle = 0;
+    state.ship.position = { x: 0, y: 0, z: 28 };
+    state.ship.velocity = { x: 0, y: 0, z: 0 };
+    return state;
+  }
+
+  function activeBolts(state: SimState) {
+    return state.enemyBolts.filter((b) => b.active);
+  }
+
+  function runUntilBolt(state: SimState, maxTicks = 30, target = 1) {
+    for (let i = 0; i < maxTicks && activeBolts(state).length < target; i++) {
+      updateBoss(state, dt, DEFAULT_CONFIG);
+    }
+    return activeBolts(state);
+  }
+
+  it('resets shooting state on spawn', () => {
+    const state = spawnWaveAndBoss(12);
+    expect(state.boss.shootState).toBe('idle');
+    expect(state.boss.shootTimer).toBe(0);
+    expect(state.boss.shootCooldownTimer).toBe(0);
+  });
+
+  it('does not shoot before enraging, on enraged or enragedTwinSalvo waves', () => {
+    for (const wave of [12, 16]) {
+      const state = stationaryEnragedBoss(wave);
+      state.boss.enraged = false;
+      for (let i = 0; i < 30; i++) updateBoss(state, dt, DEFAULT_CONFIG);
+      expect(state.boss.shootState).toBe('idle');
+      expect(activeBolts(state)).toHaveLength(0);
+    }
+  });
+
+  it('starts charging on the same tick the boss enrages', () => {
+    const state = stationaryEnragedBoss(12);
+    state.boss.enraged = false;
+    const mines = orbitingMines(state);
+    for (let i = 3; i < mines.length; i++) mines[i]!.state = 'inactive'; // 3*2 < 8
+    updateBoss(state, dt, DEFAULT_CONFIG);
+    expect(state.boss.enraged).toBe(true);
+    expect(state.boss.shootState).toBe('charge');
+    expect(state.boss.shootTimer).toBeCloseTo(DEFAULT_CONFIG.skirmisherChargeDuration);
+    expect(activeBolts(state)).toHaveLength(0);
+  });
+
+  it('charges for skirmisherChargeDuration, then fires a velocity-led bolt', () => {
+    const state = stationaryEnragedBoss(12);
+    state.ship.velocity = { x: 10, y: 0, z: 0 };
+    updateBoss(state, dt, DEFAULT_CONFIG);
+    expect(state.boss.shootState).toBe('charge');
+    expect(state.boss.shootTimer).toBeCloseTo(DEFAULT_CONFIG.skirmisherChargeDuration);
+    expect(activeBolts(state)).toHaveLength(0);
+
+    // 21 ticks of dt nominally drain 0.35 s, but the residual float
+    // epsilon keeps the charge alive for a 22nd tick.
+    for (let i = 0; i < 22; i++) updateBoss(state, dt, DEFAULT_CONFIG);
+    const bolts = activeBolts(state);
+    expect(bolts).toHaveLength(1);
+    const bolt = bolts[0]!;
+    // Spawned bossCurrentRadius + 0.5 ahead of the boss along +Z.
+    expect(bolt.position).toEqual({ x: 0, y: 0, z: 24 });
+    expect(length(bolt.velocity)).toBeCloseTo(DEFAULT_CONFIG.enemyBoltSpeed);
+    expect(bolt.life).toBeCloseTo(DEFAULT_CONFIG.enemyBoltLife);
+    // Lead from (0, 0, 24): distance 4 -> target x = 10 * 4 / 60,
+    // so vx / vz = (10 * 4 / 60) / 4 = 1 / 6.
+    expect(bolt.velocity.x).toBeGreaterThan(0);
+    expect(bolt.velocity.x / bolt.velocity.z).toBeCloseTo(1 / 6, 6);
+    expect(bolt.velocity.y).toBeCloseTo(0);
+    expect(state.flags.enemyBoltFired).toBe(true);
+    expect(state.flags.enemyBoltPosition).toEqual({ x: 0, y: 0, z: 22 });
+    expect(state.boss.shootState).toBe('idle');
+    expect(state.boss.shootCooldownTimer).toBeCloseTo(DEFAULT_CONFIG.skirmisherCooldown);
+  });
+
+  it('fires straight at a stationary ship', () => {
+    const state = stationaryEnragedBoss(12);
+    const bolts = runUntilBolt(state);
+    expect(bolts).toHaveLength(1);
+    expect(bolts[0]!.velocity.x).toBeCloseTo(0);
+    expect(bolts[0]!.velocity.y).toBeCloseTo(0);
+    expect(bolts[0]!.velocity.z).toBeCloseTo(DEFAULT_CONFIG.enemyBoltSpeed);
+  });
+
+  it('cools down before charging again', () => {
+    const state = stationaryEnragedBoss(12);
+    expect(runUntilBolt(state)).toHaveLength(1);
+    updateBoss(state, dt, DEFAULT_CONFIG);
+    expect(activeBolts(state)).toHaveLength(1); // no second bolt during cooldown
+    state.boss.shootCooldownTimer = 0;
+    expect(runUntilBolt(state, 30, 2)).toHaveLength(2);
+  });
+
+  it('does not charge through the core', () => {
+    const state = stationaryEnragedBoss(12);
+    state.boss.orbitU = { x: 0, y: 0, z: -1 }; // boss at (0, 0, -22)
+    state.ship.position = { x: 0, y: 0, z: 20 }; // 42 u away, segment crosses the core
+    for (let i = 0; i < 30; i++) updateBoss(state, dt, DEFAULT_CONFIG);
+    expect(state.boss.shootState).toBe('idle');
+    expect(activeBolts(state)).toHaveLength(0);
+  });
+
+  it('does not charge beyond skirmisherFireRange', () => {
+    const state = stationaryEnragedBoss(12);
+    state.ship.position = { x: 40, y: 40, z: 22 }; // ~56.6 u away, clear LOS along z = 22
+    for (let i = 0; i < 30; i++) updateBoss(state, dt, DEFAULT_CONFIG);
+    expect(state.boss.shootState).toBe('idle');
+    expect(activeBolts(state)).toHaveLength(0);
+  });
+
+  it('does not charge while dying or mid shrink/expand', () => {
+    const dying = stationaryEnragedBoss(12);
+    dying.dying = true;
+    for (let i = 0; i < 30; i++) updateBoss(dying, dt, DEFAULT_CONFIG);
+    expect(dying.boss.shootState).toBe('idle');
+    expect(activeBolts(dying)).toHaveLength(0);
+
+    const shrinking = stationaryEnragedBoss(12);
+    shrinking.boss.scalePhase = 'shrinking';
+    shrinking.boss.scaleTimer = 10; // stays mid-phase for the whole test
+    for (let i = 0; i < 30; i++) updateBoss(shrinking, dt, DEFAULT_CONFIG);
+    expect(shrinking.boss.shootState).toBe('idle');
+    expect(activeBolts(shrinking)).toHaveLength(0);
+  });
+
+  it('cancels a charge when a shrink starts', () => {
+    const state = stationaryEnragedBoss(12);
+    updateBoss(state, dt, DEFAULT_CONFIG);
+    expect(state.boss.shootState).toBe('charge');
+    state.boss.scalePhase = 'shrinking';
+    state.boss.scaleTimer = 10;
+    updateBoss(state, dt, DEFAULT_CONFIG);
+    expect(state.boss.shootState).toBe('idle');
+    expect(state.boss.shootTimer).toBe(0);
+    expect(activeBolts(state)).toHaveLength(0);
+  });
+});
+
 describe('supply mine', () => {
   it('ejects a gold-carrier mine at the supply interval, max one active', () => {
     const state = grownBoss(4);

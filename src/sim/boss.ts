@@ -2,6 +2,7 @@ import { laserHitsArena } from './arena';
 import { DEFAULT_CONFIG } from './config';
 import type { SimConfig } from './config';
 import type { SimState } from './game';
+import { hasLineOfSight } from './enemies';
 import { damageShip, MINE_HIT_RADIUS_SCALE, recordExplosion } from './mines';
 import type { Rng } from './rng';
 import { computeLeadTarget, vec3Copy, vec3Cross, vec3Dot, vec3Length, vec3Normalize, vec3Scale } from './vec3';
@@ -11,6 +12,7 @@ import type { BossBehavior } from './waves';
 
 export type BossMineState = 'orbit' | 'launched' | 'inactive';
 export type BossScalePhase = 'idle' | 'shrinking' | 'expanding';
+export type BossShootState = 'idle' | 'charge';
 
 export interface BossMine {
   state: BossMineState;
@@ -41,6 +43,9 @@ export interface Boss {
   behavior: BossBehavior;
   initialMineCount: number;
   enraged: boolean;
+  shootState: BossShootState; // 'charge' while aiming an enraged bolt
+  shootTimer: number; // seconds remaining in the current charge
+  shootCooldownTimer: number; // seconds until the next shot may start charging
   supplyTimer: number; // seconds until the next supply-mine ejection
   supplyMineIndex: number; // index into state.mines, or -1 when none active
   mines: BossMine[];
@@ -78,6 +83,9 @@ export function createBoss(config: SimConfig = DEFAULT_CONFIG): Boss {
     behavior: 'standard',
     initialMineCount: 0,
     enraged: false,
+    shootState: 'idle',
+    shootTimer: 0,
+    shootCooldownTimer: 0,
     supplyTimer: 0,
     supplyMineIndex: -1,
     mines,
@@ -181,6 +189,9 @@ function firstOrbitingMineIndex(boss: Boss): number {
 function deactivateBoss(state: SimState): void {
   const boss = state.boss;
   boss.active = false;
+  boss.shootState = 'idle';
+  boss.shootTimer = 0;
+  boss.shootCooldownTimer = 0;
   if (boss.supplyMineIndex >= 0) {
     const supply = state.mines[boss.supplyMineIndex];
     if (supply) supply.active = false;
@@ -376,6 +387,9 @@ export function spawnBoss(state: SimState, config: SimConfig): void {
   boss.behavior = 'standard';
   boss.initialMineCount = 0;
   boss.enraged = false;
+  boss.shootState = 'idle';
+  boss.shootTimer = 0;
+  boss.shootCooldownTimer = 0;
   boss.supplyTimer = 0;
   boss.supplyMineIndex = -1;
   for (let i = 0; i < boss.mines.length; i++) {
@@ -537,6 +551,93 @@ function ejectSupplyMine(state: SimState, config: SimConfig): void {
   }
 }
 
+// Fire an enraged boss bolt into the first inactive enemyBolts slot,
+// mirroring fireSkirmisherBolt for tier 3: the spawn point sits
+// bossCurrentRadius + 0.5 along the provisional direction to the
+// ship, then the velocity-led target is computed from that spawn
+// point. The boss has no orientation, so the provisional direction
+// (and the fallback) come from the ship direction / boss.velocity,
+// then (0, 0, -1). A full pool silently consumes the charge, as
+// with hunters. Sets flags.enemyBoltFired for audio.
+function fireBossBolt(state: SimState, config: SimConfig): void {
+  const boss = state.boss;
+  const scratch = state.scratch;
+  scratch.tmpVec.x = state.ship.position.x - boss.position.x;
+  scratch.tmpVec.y = state.ship.position.y - boss.position.y;
+  scratch.tmpVec.z = state.ship.position.z - boss.position.z;
+  if (!vec3Normalize(scratch.tmpVec, scratch.tmpVec)) {
+    if (!vec3Normalize(scratch.tmpVec, boss.velocity)) {
+      scratch.tmpVec.x = 0;
+      scratch.tmpVec.y = 0;
+      scratch.tmpVec.z = -1;
+    }
+  }
+  const offset = bossCurrentRadius(boss, config) + 0.5;
+  // Spawn point into tmpVec2.
+  scratch.tmpVec2.x = boss.position.x + scratch.tmpVec.x * offset;
+  scratch.tmpVec2.y = boss.position.y + scratch.tmpVec.y * offset;
+  scratch.tmpVec2.z = boss.position.z + scratch.tmpVec.z * offset;
+  computeLeadTarget(scratch.tmpVec3, state.ship.position, state.ship.velocity, scratch.tmpVec2, config.enemyBoltSpeed);
+  scratch.tmpVec.x = scratch.tmpVec3.x - scratch.tmpVec2.x;
+  scratch.tmpVec.y = scratch.tmpVec3.y - scratch.tmpVec2.y;
+  scratch.tmpVec.z = scratch.tmpVec3.z - scratch.tmpVec2.z;
+  if (!vec3Normalize(scratch.tmpVec, scratch.tmpVec)) {
+    if (!vec3Normalize(scratch.tmpVec, boss.velocity)) {
+      scratch.tmpVec.x = 0;
+      scratch.tmpVec.y = 0;
+      scratch.tmpVec.z = -1;
+    }
+  }
+  for (let i = 0; i < state.enemyBolts.length; i++) {
+    const bolt = state.enemyBolts[i];
+    if (!bolt || bolt.active) continue;
+    vec3Copy(bolt.position, scratch.tmpVec2);
+    vec3Scale(bolt.velocity, scratch.tmpVec, config.enemyBoltSpeed);
+    bolt.life = config.enemyBoltLife;
+    bolt.active = true;
+    state.flags.enemyBoltFired = true;
+    vec3Copy(state.flags.enemyBoltPosition, boss.position);
+    return;
+  }
+}
+
+// Enraged bosses shoot the player with tier 3 skirmisher logic:
+// within skirmisherFireRange with clear line of sight (and not
+// dying, not mid shrink/expand), charge for
+// skirmisherChargeDuration while still orbiting, then fire a
+// velocity-led bolt and cool down for skirmisherCooldown. A charge
+// started before a shrink is cancelled when the phase leaves idle.
+function updateEnragedShooting(state: SimState, dt: number, config: SimConfig): void {
+  const boss = state.boss;
+  if (!boss.enraged) return;
+  if (boss.shootState === 'charge') {
+    if (boss.scalePhase !== 'idle') {
+      boss.shootState = 'idle';
+      boss.shootTimer = 0;
+      return;
+    }
+    boss.shootTimer -= dt;
+    if (boss.shootTimer <= 0) {
+      boss.shootState = 'idle';
+      fireBossBolt(state, config);
+      boss.shootCooldownTimer = config.skirmisherCooldown;
+    }
+    return;
+  }
+  if (boss.shootCooldownTimer > 0) {
+    boss.shootCooldownTimer = Math.max(0, boss.shootCooldownTimer - dt);
+  }
+  if (state.dying || boss.scalePhase !== 'idle' || boss.shootCooldownTimer > 0) return;
+  const scratch = state.scratch;
+  scratch.tmpVec.x = state.ship.position.x - boss.position.x;
+  scratch.tmpVec.y = state.ship.position.y - boss.position.y;
+  scratch.tmpVec.z = state.ship.position.z - boss.position.z;
+  if (vec3Length(scratch.tmpVec) > config.skirmisherFireRange) return;
+  if (!hasLineOfSight(boss.position, state.ship.position, config.arena.coreHalf)) return;
+  boss.shootState = 'charge';
+  boss.shootTimer = config.skirmisherChargeDuration;
+}
+
 // Advance the boss. Early-returns while inactive or held by the
 // fanfare (spawnHoldTimer > 0). During growth only spawnAge
 // advances and the boss stays anchored at its spawn position;
@@ -570,6 +671,7 @@ export function updateBoss(state: SimState, dt: number, config: SimConfig): void
     boss.orbitSpeed *= config.bossEnrageMultiplier;
     boss.enraged = true;
   }
+  updateEnragedShooting(state, dt, config);
   if (boss.supplyMineIndex >= 0) {
     const supply = state.mines[boss.supplyMineIndex];
     if (!supply || !supply.active) boss.supplyMineIndex = -1;

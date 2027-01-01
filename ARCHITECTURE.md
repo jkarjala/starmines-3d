@@ -316,7 +316,18 @@ hit that starts a shrink flips `boss.orbitSpeed`'s sign (magnitude
 preserved). On `enraged`/`enragedTwinSalvo`, once the orbiting count
 first falls below 50% of the initial count
 (`orbiting * 2 < initialMineCount`), `orbitSpeed` is multiplied by
-`config.bossEnrageMultiplier` (1.6) once (`enraged` flag). Launched
+`config.bossEnrageMultiplier` (1.6) once (`enraged` flag). Once
+enraged, the boss also shoots the player with tier 3 skirmisher
+logic: while `scalePhase` is `idle`, within `skirmisherFireRange`
+(45) with clear line of sight through the core and not dying, it
+charges for `skirmisherChargeDuration` (0.35 s) while still
+orbiting, then fires a velocity-led bolt into the shared
+`state.enemyBolts` pool from `bossCurrentRadius + 0.5` along the
+provisional ship direction (aim computed from the spawn point via
+`computeLeadTarget`, fallbacks `boss.velocity` then `(0, 0, -1)`),
+cooling down for `skirmisherCooldown` (1.6 s); a charge is
+cancelled if a shrink starts, and non-enraged bosses never shoot.
+Launched
 mines fly straight at `enemyBoltSpeed`
 (60), do not bounce, and deactivate on arena hit or `bossMineLife`
 (3.5 s) expiry; they damage the ship on contact (hit radius
@@ -338,7 +349,8 @@ and the sightline highlights only on a PIP lock (`input.pipLocked`, see
 PIP 1/PIP 2 below), at the predicted centre in the `pipKind` colour
 (`0xff8800` for `boss`/`launched`), not on a raw hit on the boss sphere
 or launched mine's current position. Rendered by `src/render/boss.ts` (orange wireframe
-sphere scaled by `bossCurrentScale`, plus a pool of 16 spiky red
+sphere with an inner core — orange normally, white while `boss.enraged` —
+scaled by `bossCurrentScale`, plus a pool of 16 spiky red
 icosahedron mines with six axis spikes, scaled by
 `bossMineCurrentRadius / bossMineRadius`, tumbling from `state.time`; no
 prev-pose interpolation). Boss explosions burst 90 particles with the
