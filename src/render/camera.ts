@@ -3,6 +3,10 @@ import type { ArenaConfig } from '../sim/config';
 
 export interface ChaseCamera {
   update: (position: THREE.Vector3, orientation: THREE.Quaternion, velocity: THREE.Vector3, frameDt: number) => void;
+  // Teleport straight to the follow pose instead of damping toward it.
+  // Used when the ship teleports (death respawn / restart reset): damping
+  // from the old location would sweep the camera through the core/walls.
+  snap: (position: THREE.Vector3, orientation: THREE.Quaternion, velocity: THREE.Vector3) => void;
 }
 
 // First-order damping rate for the camera follow. The steady-state lag of
@@ -52,14 +56,18 @@ export function createChaseCamera(camera: THREE.PerspectiveCamera, arena: ArenaC
     }
   }
 
+  function computeDesired(position: THREE.Vector3, orientation: THREE.Quaternion, velocity: THREE.Vector3): void {
+    forward.set(0, 0, -1).applyQuaternion(orientation);
+    up.set(0, 1, 0).applyQuaternion(orientation);
+    desired.copy(position);
+    desired.addScaledVector(forward, -7);
+    desired.addScaledVector(up, 3.2);
+    desired.addScaledVector(velocity, 1 / DAMPING_RATE);
+  }
+
   return {
     update(position: THREE.Vector3, orientation: THREE.Quaternion, velocity: THREE.Vector3, frameDt: number): void {
-      forward.set(0, 0, -1).applyQuaternion(orientation);
-      up.set(0, 1, 0).applyQuaternion(orientation);
-      desired.copy(position);
-      desired.addScaledVector(forward, -7);
-      desired.addScaledVector(up, 3.2);
-      desired.addScaledVector(velocity, 1 / DAMPING_RATE);
+      computeDesired(position, orientation, velocity);
       if (!initialized) {
         camera.position.copy(desired);
         initialized = true;
@@ -76,6 +84,16 @@ export function createChaseCamera(camera: THREE.PerspectiveCamera, arena: ArenaC
       // any roll. The camera offset lies in the ship's forward/up plane,
       // so orthogonalizing `up` against the view direction in lookAt
       // leaves the right axis unchanged.
+      camera.up.copy(up);
+      camera.lookAt(lookTarget);
+    },
+    snap(position: THREE.Vector3, orientation: THREE.Quaternion, velocity: THREE.Vector3): void {
+      computeDesired(position, orientation, velocity);
+      camera.position.copy(desired);
+      initialized = true;
+      clampToArena(camera.position);
+      lookTarget.copy(position);
+      lookTarget.addScaledVector(forward, 10);
       camera.up.copy(up);
       camera.lookAt(lookTarget);
     },

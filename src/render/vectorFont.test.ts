@@ -5,9 +5,10 @@ import {
   GLYPH_WIDTH_FACTOR,
   buildShipSegments,
   buildTextSegments,
+  glyphStrokes,
 } from './vectorFont';
 
-const CHARSET = 'SCOREWAVHUL0123456789/';
+const CHARSET = 'SCOREWAVHULTMIND0123456789/';
 
 describe('buildTextSegments', () => {
   it('produces at least one segment for every needed character', () => {
@@ -51,6 +52,51 @@ describe('buildTextSegments', () => {
     expect(buildTextSegments(' ', GLYPH_HEIGHT, GLYPH_ADVANCE)).toEqual([]);
   });
 
+});
+
+describe('STARMINES 3D logo glyphs', () => {
+  it('produces segments for every non-space character in STARMINES 3D', () => {
+    for (const ch of 'STARMINES 3D') {
+      if (ch === ' ') continue;
+      expect(buildTextSegments(ch, GLYPH_HEIGHT, GLYPH_ADVANCE).length, `char ${ch}`).toBeGreaterThanOrEqual(4);
+    }
+  });
+
+  it('produces non-empty finite segments for STARMINES 3D', () => {
+    const segments = buildTextSegments('STARMINES 3D', GLYPH_HEIGHT, GLYPH_ADVANCE);
+    expect(segments.length).toBeGreaterThan(0);
+    expect(segments.length % 4).toBe(0);
+    for (const value of segments) {
+      expect(Number.isFinite(value)).toBe(true);
+    }
+  });
+
+  it('exposes glyphStrokes for the new glyphs and undefined for space and unknown characters', () => {
+    for (const ch of 'TMNID') {
+      expect(glyphStrokes(ch), `glyph ${ch}`).toBeDefined();
+    }
+    expect(glyphStrokes('T')).toBeDefined();
+    expect(glyphStrokes(' ')).toBeUndefined();
+    expect(glyphStrokes('?')).toBeUndefined();
+  });
+
+  it('keeps the five new glyphs distinct from each other and from existing glyphs', () => {
+    // Only new glyphs are checked against each other / existing glyphs:
+    // 'O' and '0' already share identical strokes in the pre-existing font.
+    const existing = 'SCOREWAVHUL0123456789/';
+    const newGlyphs = 'TMNID';
+    const seen = new Map<string, string>();
+    for (const ch of newGlyphs) {
+      const strokes = glyphStrokes(ch);
+      expect(strokes, `glyph ${ch}`).toBeDefined();
+      const key = JSON.stringify(strokes);
+      expect(seen.has(key), `glyph ${ch} duplicates ${seen.get(key)}`).toBe(false);
+      seen.set(key, ch);
+      for (const other of existing) {
+        expect(key, `glyph ${ch} duplicates existing glyph ${other}`).not.toBe(JSON.stringify(glyphStrokes(other)));
+      }
+    }
+  });
 });
 
 // Decode a single glyph's segments back to unit-cell coordinates

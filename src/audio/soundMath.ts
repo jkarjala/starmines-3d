@@ -156,6 +156,30 @@ export function bounceParams(speed: number): BounceSoundParams | null {
   };
 }
 
+export interface LogoThumpParams {
+  subStartFreq: number;
+  subEndFreq: number;
+  duration: number;
+  subGain: number;
+  noiseStartFreq: number;
+  noiseEndFreq: number;
+  noiseGain: number;
+}
+
+// Fixed sine sub drop plus a filtered-noise transient when the
+// logo lands. Fixed values: no speed scaling.
+export function logoThumpParams(): LogoThumpParams {
+  return {
+    subStartFreq: 95,
+    subEndFreq: 38,
+    duration: 0.28,
+    subGain: 0.5,
+    noiseStartFreq: 300,
+    noiseEndFreq: 60,
+    noiseGain: 0.35,
+  };
+}
+
 export interface ExplosionSoundParams {
   duration: number;
   noiseStartFreq: number;

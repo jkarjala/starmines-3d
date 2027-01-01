@@ -19,6 +19,7 @@ import {
   growingParams,
   hunterAlarmParams,
   laserParams,
+  logoThumpParams,
   mineGrowthProgress,
   mostGrownMineCenter,
   nearestEnemyCenter,
@@ -144,6 +145,32 @@ describe('bounceParams', () => {
     expect(capped.gain).toBe(fast.gain);
     expect(fast.modulatorFreq).toBeCloseTo(fast.carrierFreq * 3.01);
     expect(fast.duration).toBeGreaterThan(slow.duration);
+  });
+});
+
+describe('logoThumpParams', () => {
+  it('has the fixed sub drop and noise transient values', () => {
+    expect(logoThumpParams()).toEqual({
+      subStartFreq: 95,
+      subEndFreq: 38,
+      duration: 0.28,
+      subGain: 0.5,
+      noiseStartFreq: 300,
+      noiseEndFreq: 60,
+      noiseGain: 0.35,
+    });
+  });
+
+  it('sub and noise frequencies drop, with duration and gains in (0, 1]', () => {
+    const p = logoThumpParams();
+    expect(p.subEndFreq).toBeLessThan(p.subStartFreq);
+    expect(p.noiseEndFreq).toBeLessThan(p.noiseStartFreq);
+    expect(p.duration).toBeGreaterThan(0);
+    expect(p.duration).toBeLessThanOrEqual(1);
+    expect(p.subGain).toBeGreaterThan(0);
+    expect(p.subGain).toBeLessThanOrEqual(1);
+    expect(p.noiseGain).toBeGreaterThan(0);
+    expect(p.noiseGain).toBeLessThanOrEqual(1);
   });
 });
 

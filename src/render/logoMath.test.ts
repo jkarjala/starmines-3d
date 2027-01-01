@@ -3,12 +3,12 @@ import {
   LOGO_ANCHOR_Y,
   LOGO_CORE_HALF,
   LOGO_CUBE_FIT_FRACTION,
-  LOGO_EXTRUDE_DEPTH_FRACTION,
   LOGO_FLY_DURATION,
   LOGO_FLY_START_DEPTH,
   LOGO_LETTER_HEIGHT_FRACTION,
   LOGO_PAUSE_WIDTH_FRACTION,
   LOGO_PLANE_DISTANCE,
+  LOGO_SETTLE_DURATION,
   LOGO_TARGET_WIDTH_FRACTION,
   apparentToLogoLocal,
   computeLogoLanding,
@@ -20,6 +20,7 @@ import {
   logoTextTopFraction,
   pausedLogoLanding,
   projectPointToLogoPlane,
+  settlePulse,
 } from './logoMath';
 
 describe('constants', () => {
@@ -30,7 +31,6 @@ describe('constants', () => {
     expect(LOGO_FLY_DURATION).toBe(0.85);
     expect(LOGO_FLY_START_DEPTH).toBe(5);
     expect(LOGO_PLANE_DISTANCE).toBe(12);
-    expect(LOGO_EXTRUDE_DEPTH_FRACTION).toBe(0.12);
     expect(LOGO_CORE_HALF).toBe(10);
     expect(LOGO_CUBE_FIT_FRACTION).toBe(0.8);
     // Midway between SCORE top (3.4 + 2.2/2 = 4.5) and cube top (10).
@@ -81,6 +81,30 @@ describe('letterProgress', () => {
   it('is shared by all letters (no per-letter delay)', () => {
     expect(letterProgress(0.1, duration)).toBeCloseTo(0.1 / duration);
     expect(letterProgress(0.5, duration)).toBeGreaterThan(letterProgress(0.1, duration));
+  });
+});
+
+describe('settlePulse', () => {
+  it('is 1 at age 0 and 0 for negative ages', () => {
+    expect(LOGO_SETTLE_DURATION).toBe(0.45);
+    expect(settlePulse(0)).toBeCloseTo(1);
+    expect(settlePulse(-1)).toBeCloseTo(0);
+    expect(settlePulse(-0.001)).toBeCloseTo(0);
+  });
+
+  it('is ~0.05 one settle duration after landing', () => {
+    expect(settlePulse(LOGO_SETTLE_DURATION)).toBeCloseTo(0.05);
+    expect(settlePulse(LOGO_SETTLE_DURATION)).toBeCloseTo(Math.exp(-3));
+  });
+
+  it('is monotonic decreasing and never negative', () => {
+    let previous = Infinity;
+    for (let i = 0; i <= 20; i++) {
+      const value = settlePulse((i / 20) * 2 * LOGO_SETTLE_DURATION);
+      expect(value).toBeLessThanOrEqual(previous);
+      expect(value).toBeGreaterThanOrEqual(0);
+      previous = value;
+    }
   });
 });
 
@@ -386,16 +410,16 @@ describe('apparentToLogoLocal', () => {
 });
 
 describe('logoTextTopFraction', () => {
-  it('returns 0.54 for a centred baseline', () => {
-    expect(logoTextTopFraction(0, 100)).toBeCloseTo(0.54);
+  it('returns 0.64 for a centred logo (below its bottom edge at 0.60)', () => {
+    expect(logoTextTopFraction(0, 100)).toBeCloseTo(0.64);
   });
 
-  it('returns 0.64 for a baseline 10 units below centre', () => {
-    expect(logoTextTopFraction(-10, 100)).toBeCloseTo(0.64);
+  it('returns 0.74 for a logo 10 units below centre', () => {
+    expect(logoTextTopFraction(-10, 100)).toBeCloseTo(0.74);
   });
 
-  it('returns 0.34 for a baseline 20 units above centre', () => {
-    expect(logoTextTopFraction(20, 100)).toBeCloseTo(0.34);
+  it('returns 0.44 for a logo 20 units above centre', () => {
+    expect(logoTextTopFraction(20, 100)).toBeCloseTo(0.44);
   });
 
   it('returns the centred fallback for non-positive visible height', () => {

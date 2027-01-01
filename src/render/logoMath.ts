@@ -2,9 +2,9 @@ export const LOGO_LETTER_HEIGHT_FRACTION = 0.20;
 export const LOGO_TARGET_WIDTH_FRACTION = 0.90;
 export const LOGO_PAUSE_WIDTH_FRACTION = 0.75;
 export const LOGO_FLY_DURATION = 0.85;
+export const LOGO_SETTLE_DURATION = 0.45;
 export const LOGO_PLANE_DISTANCE = 12;
 export const LOGO_FLY_START_DEPTH = 5;
-export const LOGO_EXTRUDE_DEPTH_FRACTION = 0.12;
 // Gap between the landed logo's baseline and the pause text below it,
 // as a fraction of viewport height.
 export const LOGO_PAUSE_TEXT_GAP_FRACTION = 0.04;
@@ -37,6 +37,13 @@ export function easeOutCubic(t: number): number {
 // in at the same time and stays on the same horizontal line throughout.
 export function letterProgress(elapsed: number, duration: number): number {
   return clamp01(elapsed / duration);
+}
+
+// Decay of the settling pulse from the moment the logo lands: 1 at
+// age 0, ~0.05 one LOGO_SETTLE_DURATION later, 0 before the landing.
+export function settlePulse(age: number): number {
+  if (age < 0) return 0;
+  return Math.max(0, Math.exp(-3 * age / LOGO_SETTLE_DURATION));
 }
 
 export interface LogoLayoutInput {
@@ -223,10 +230,19 @@ export function pausedLogoLanding(visibleWidth: number): LogoLanding {
 }
 
 // Screen fraction (0 = top, 1 = bottom) of the top edge of the pause
-// text placed just below the landed logo's baseline. Logo-plane y is
-// up-positive with the origin at screen centre, so a baseline at
-// landY sits at fraction 0.5 - landY / visibleHeight down the screen.
+// text placed just below the landed logo. Logo-plane y is up-positive
+// with the origin at screen centre, so a logo centre at landY sits at
+// fraction 0.5 - landY / visibleHeight down the screen; the text must
+// clear the logo's bottom edge, half a letter height below its centre
+// (geometry is centred on y = 0, so landY is the centre, not the
+// baseline — omitting the half-height term puts the text inside the
+// letters).
 export function logoTextTopFraction(landY: number, visibleHeight: number): number {
   if (!(visibleHeight > 0)) return 0.64;
-  return 0.5 - landY / visibleHeight + LOGO_PAUSE_TEXT_GAP_FRACTION;
+  return (
+    0.5 -
+    landY / visibleHeight +
+    0.5 * LOGO_LETTER_HEIGHT_FRACTION +
+    LOGO_PAUSE_TEXT_GAP_FRACTION
+  );
 }

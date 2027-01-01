@@ -125,7 +125,7 @@ function buildBorderFrame(size: number, color: number, width = 0.4): THREE.Mesh 
 }
 
 export interface ArenaRenderer {
-  sync: (state: SimState) => void;
+  sync: (state: SimState, landingPulse?: number) => void;
 }
 
 export function createArenaRenderer(scene: THREE.Scene, config: SimConfig): ArenaRenderer {
@@ -198,7 +198,7 @@ export function createArenaRenderer(scene: THREE.Scene, config: SimConfig): Aren
   }
 
   return {
-    sync(state: SimState): void {
+    sync(state: SimState, landingPulse = 0): void {
       for (let i = 0; i < state.faces.length; i++) {
         const face = state.faces[i];
         const material = materials[i];
@@ -267,7 +267,7 @@ export function createArenaRenderer(scene: THREE.Scene, config: SimConfig): Aren
           }
           outer.colorAttr.needsUpdate = true;
         } else {
-          const intensity = 0.15 + face.proximity * 1.5 + face.flash * 2.5;
+          const intensity = 0.15 + face.proximity * 1.5 + face.flash * 2.5 + (face.id === WallFaceId.CorePosZ ? landingPulse * 3.0 : 0);
           material.emissiveIntensity = intensity > 4 ? 4 : intensity;
         }
       }

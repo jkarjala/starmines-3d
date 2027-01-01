@@ -329,6 +329,36 @@ describe('stepSim', () => {
     expect(state.gameOver).toBe(true);
   });
 
+  it('recomputes face proximity from the spawn point on the final respawn', () => {
+    // Death 2 units off the +Z core face: the last normal step leaves
+    // CorePosZ proximity near 1. The respawn teleport must not leave it
+    // frozen at the death point, or the game-over face stays blown out
+    // (stepSim's gameOver early return never recomputes it).
+    const state = createSimState(DEFAULT_CONFIG);
+    resetSim(state, DEFAULT_CONFIG);
+    state.hull = 1;
+    state.ship.position = { x: 0, y: 0, z: 12 };
+    const mine = state.mines[0];
+    if (!mine) return;
+    mine.position = { x: 0, y: 0, z: 12 };
+    mine.velocity = { x: 0, y: 0, z: 0 };
+    stepSim(state, createInputState(), dt, DEFAULT_CONFIG);
+    expect(state.dying).toBe(true);
+    expect(state.faces[WallFaceId.CorePosZ]?.proximity).toBeGreaterThan(0.9);
+    for (let guard = 0; state.dying && guard < 200; guard++) {
+      stepSim(state, createInputState(), dt, DEFAULT_CONFIG);
+    }
+    expect(state.dying).toBe(false);
+    expect(state.gameOver).toBe(true);
+    expect(state.ship.position).toEqual({ x: 0, y: 0, z: 28 });
+    // Spawn gap to the +Z face is 16.8 > warningRange (12): no glow.
+    expect(state.faces[WallFaceId.CorePosZ]?.proximity).toBe(0);
+    // A further gameOver step keeps the spawn-point proximity (no freeze
+    // at the death point, and no stale value is resurrected).
+    stepSim(state, createInputState(), dt, DEFAULT_CONFIG);
+    expect(state.faces[WallFaceId.CorePosZ]?.proximity).toBe(0);
+  });
+
   it('flags laserFired only on a firing step and wallBounceSpeed on a bounce', () => {
     const state = createSimState(DEFAULT_CONFIG);
     const input = createInputState();

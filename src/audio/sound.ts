@@ -15,6 +15,7 @@ import {
   growingParams,
   hunterAlarmParams,
   laserParams,
+  logoThumpParams,
   mostGrownMineCenter,
   nearestEnemyCenter,
   nearestMineCenter,
@@ -52,6 +53,12 @@ export interface SoundEngine {
   step: (state: SimState, input: InputState) => void;
   // Continuous sounds: thrust roar, proximity siren, lock chirps.
   sync: (state: SimState, input: InputState) => void;
+  // One-shot logo-landing thump, triggered from a render event
+  // (not from step()/sync()). Plays only when the context is already
+  // running at the landing moment: the first-load landing happens
+  // before any user gesture, so it is silent and is never queued to
+  // play after a later click/touch.
+  playLogoThump: () => void;
   toggleMute: () => boolean;
   isMuted: () => boolean;
   dispose: () => void;
@@ -280,6 +287,10 @@ export function createSoundEngine(config: SimConfig): SoundEngine {
     alarmOsc.start();
     alarmLfo.start();
     hunterAlarm = { osc: alarmOsc, gain: alarmGainNode, lfo: alarmLfo, lfoGain: alarmLfoGain, panner: alarmPanner };
+    // A context created outside a user gesture starts 'suspended';
+    // attempt a resume so it can run if the policy already allows it
+    // (the throttled attempt is harmless when it cannot).
+    resumeIfSuspended();
   }
 
   function playLaser(state: SimState): void {
@@ -442,6 +453,57 @@ export function createSoundEngine(config: SimConfig): SoundEngine {
     modulator.stop(t + p.duration + 0.02);
   }
 
+  function playLogoThump(): void {
+    // Play only when the context is already running. The first-load
+    // landing precedes any user gesture, so the context is suspended
+    // and the landing stays silent — crucially, nothing is scheduled
+    // on the suspended context, so no thump fires after the first
+    // click/touch resumes it. Game-over landings occur after audio
+    // has been unlocked, so they thump at the landing moment.
+    if (muted || !ctx || !master || ctx.state !== 'running') return;
+    const p = logoThumpParams();
+    const t = ctx.currentTime;
+    const sub = ctx.createOscillator();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(p.subStartFreq, t);
+    sub.frequency.exponentialRampToValueAtTime(p.subEndFreq, t + p.duration);
+    const subGain = ctx.createGain();
+    subGain.gain.setValueAtTime(p.subGain, t);
+    subGain.gain.exponentialRampToValueAtTime(0.001, t + p.duration);
+    sub.connect(subGain);
+    subGain.connect(master);
+
+    let noise: AudioBufferSourceNode | null = null;
+    let filter: BiquadFilterNode | null = null;
+    let noiseGain: GainNode | null = null;
+    if (noiseBuffer) {
+      noise = ctx.createBufferSource();
+      noise.buffer = noiseBuffer;
+      filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(p.noiseStartFreq, t);
+      filter.frequency.exponentialRampToValueAtTime(p.noiseEndFreq, t + p.duration);
+      noiseGain = ctx.createGain();
+      noiseGain.gain.setValueAtTime(p.noiseGain, t);
+      noiseGain.gain.exponentialRampToValueAtTime(0.001, t + p.duration);
+      noise.connect(filter);
+      filter.connect(noiseGain);
+      noiseGain.connect(master);
+    }
+
+    sub.onended = () => {
+      sub.disconnect();
+      subGain.disconnect();
+      noise?.disconnect();
+      filter?.disconnect();
+      noiseGain?.disconnect();
+    };
+    sub.start(t);
+    sub.stop(t + p.duration + 0.02);
+    noise?.start(t);
+    noise?.stop(t + p.duration + 0.02);
+  }
+
   function playExplosion(kind: 'mine' | 'ship' | 'hunter' | 'boss', position: Vec3): void {
     if (!ctx || !master || !noiseBuffer) return;
     const p = explosionParams(kind);
@@ -490,6 +552,8 @@ export function createSoundEngine(config: SimConfig): SoundEngine {
   return {
     ensure,
 
+    playLogoThump,
+
     step(state: SimState): void {
       // Snapshot explosion ids even without a context so a later
       // ensure() does not replay stale events. Compare ids (not
@@ -515,7 +579,11 @@ export function createSoundEngine(config: SimConfig): SoundEngine {
         prevLocked = input.pipLocked;
         return;
       }
-      if (input.locked) resumeIfSuspended();
+      // Resume whenever suspended, not only while locked: a context
+      // suspended at game over / pause must recover promptly so a
+      // landing thump (or other queued nodes) plays at the event,
+      // not only after the next click.
+      resumeIfSuspended();
       updateListener(state);
       const t = ctx.currentTime;
 

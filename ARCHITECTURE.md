@@ -452,7 +452,10 @@ desired position (cancelling the first-order follower's steady-state
 lag, so a wall bounce that flips velocity does not swing the camera
 past/below the ship) and a hard clamp of the camera position into the
 outer box / out of the core (shrunk/grown by the ship radius), since
-the offset can point outward when the ship is against a wall. The camera rolls with the ship:
+the offset can point outward when the ship is against a wall. On a ship
+teleport (death respawn or `resetSim` restart) the camera `snap`s
+directly to the follow pose instead of damping from the old location,
+which would sweep through the core/walls. The camera rolls with the ship:
 `camera.up` is set to the ship's local up before `lookAt` (Three's
 `lookAt` reads `camera.up`, it takes no up parameter), so the camera's
 right axis stays parallel to the ship's right axis and the wings remain
@@ -461,8 +464,35 @@ overlays, the controls hint, and the gimbal reticle/nose dot; score/wave are sho
 hull as ship icons on the inner core walls (see above).
 The start/game-over logo (`src/render/logo.ts`, pure layout/animation math
 in THREE-free `src/render/logoMath.ts`) is a camera-parented group of
-extruded Audiowide `TextGeometry` letters (one per character of
-"StarMines 3D", `scene.add(camera)` once so camera children render),
+per-letter groups built as extruded 3D prisms from the same
+hand-authored vector font used for the core-wall HUD (`glyphStrokes` in
+`src/render/vectorFont.ts`, including T/M/N/I/D, which that file needed
+added for "STARMINES 3D" — no font asset, `FontLoader`, or
+`TextGeometry`), `scene.add(camera)` once so camera children render.
+Each glyph stroke is thickened into a ribbon polygon (offset along
+averaged segment normals, miter distance clamped so sharp turns bevel
+instead of spiking) and extruded `0.6` with `bevelEnabled: false` into
+a solid opaque dark fill (`0x05030a`, `depthWrite: true`,
+`polygonOffset` factor/units 1, unlit `MeshBasicMaterial` — the scene
+has no lights), so front faces cleanly occlude back wireframe edges
+and internal faces where extruded strokes overlap. `EdgesGeometry`
+segments are split by z into bright front-face edges (`0x55ffff` for
+every letter) and darker depth/back edges (`0x0088aa` for every
+letter), so the whole title is one all-cyan neon row. Ribbon corners on the glyph baseline/cap are clamped to the
+exact edge so mitered diagonal turns (e.g. N's bottom-right vertex) do
+not dip below the shared baseline, and the advance between N and E gets
+an extra `0.3` glyph units so their extruded edges keep a clear gap. Edge materials are shared per colour so their opacities
+are written only a few times per frame. A slowly tumbling spiked
+icosahedron StarMine wireframe emblem (mirroring `src/render/mines.ts`,
+tinted warm gold `0xffaa22` for hull, edges, and spikes) is parented to
+the `D` entry and centred in the D's hollow counter at mid-depth, sized
+to ~45% of the counter's inner height with a thin gap on every side.
+The `3D` letters are tilted ~10° around Y only — a Y rotation preserves
+y, so they use the exact same shared `flyY` baseline and `meshScale`
+cap height as STARMINES (no forward Z offset, which would lift and
+enlarge them through perspective), and the layout's advance spacing
+keeps `3` and `D` from overlapping. Each letter gets its own group at the uniform
+`GLYPH_ADVANCE` spacing (scaled by the letter height), and the row is
 shown before the first pointer/touch lock and again on each transition
 into `state.gameOver` (never during `dying`, where the DOM pause overlay
 remains; on mid-game Esc pause it is shown statically — see the pause
@@ -486,19 +516,19 @@ the screen-centred layout. Layout is recomputed each frame from
 `camera.aspect`/`fov` — letter height capped at 20% of viewport
 height, letters spread evenly to span the target width when the natural
 string is narrower, and the whole string scaled down uniformly when
-wider. Each
-letter is a single two-material mesh (`transparent: true`, opacity 1,
-renderOrder 20, so it draws after the transparent arena grid; the front
-lid depth-tests/writes so extrusion walls are occluded behind it and
-only show as an outer rim): solid red (`0xff2244`) front/back lid group
-and solid white extrusion side walls (DoubleSide, to avoid dashed
-edge-on culling);
-the prompt line below the word is DOM (`#logo-prompt`
-via `hud.ts`'s `computeLogoVisible`). The font is vendored as
-`public/fonts/audiowide.typeface.json` (OFL Audiowide, converted once
-from the upstream TTF by the dev-only `tools/convert-audiowide-font.mjs`
-using `opentype.js`; a load failure logs and leaves the logo hidden,
-prompt still working). On mid-game pause (started, unlocked, not game over/dying) the logo is also shown, but statically at its landed pose with no fly-in — `computeLogoPaused` in hud.ts, `logo.sync(visible, dt, animate=false)` forcing progress to 1, bypassing core-face anchoring and screen-centred at `LOGO_PAUSE_WIDTH_FRACTION` (0.75) of the viewport width, so its position/size do not vary with camera distance to the core — while `#pause-overlay` remains visible as the resume prompt (it has no dimming background, so the 3D logo behind it stays undimmed, and its resume text is positioned just below the landed logo each frame via the fraction returned by `logo.sync` (`logoTextTopFraction` in `logoMath.ts`) applied in `hud.sync`); start/game-over keep the animated fly-in.
+wider. When the animated fly-in first reaches progress 1, the landing
+settles: a render-only pulse (`settlePulse` in `logoMath.ts`, decaying
+over `LOGO_SETTLE_DURATION`) spikes the wireframe-edge opacity, brightens the
++Z core face via `arenaRenderer.sync(state, pulse)` (`landingPulse`
+adds to that face's intensity only), and `logo.takeLanding()` makes
+`main.ts` play `sound.playLogoThump()` once (it creates/resumes the
+AudioContext if needed — the first landing precedes any user gesture,
+so a thump scheduled on the suspended context plays when the first
+gesture resumes it); the pulse is render-only
+and never touches sim state. The prompt line below the word is DOM
+(`#logo-prompt` via `hud.ts`'s `computeLogoVisible`). On mid-game pause
+(started, unlocked, not game over/dying) the logo is also shown, but
+statically at its landed pose with no fly-in and no settle — `computeLogoPaused` in hud.ts, `logo.sync(visible, dt, animate=false)` forcing progress to 1, bypassing core-face anchoring and screen-centred at `LOGO_PAUSE_WIDTH_FRACTION` (0.75) of the viewport width, so its position/size do not vary with camera distance to the core — while `#pause-overlay` remains visible as the resume prompt (it has no dimming background, so the 3D logo behind it stays undimmed, and its resume text is positioned just below the landed logo each frame via the fraction returned by `logo.sync` (`logoTextTopFraction` in `logoMath.ts`) applied in `hud.sync`); start/game-over keep the animated fly-in.
 Aiming converges in 3D (`updateAim` in `src/main.ts`): the virtual
 cursor is converted to NDC via `reticleToNdc` (`src/render/hud.ts`,
 the same 35%-of-min-dimension travel the DOM reticle uses — not
@@ -591,7 +621,13 @@ death sequence (`state.dying`, `deathDelay` = 1.5 s, matching the ship
 burst's max life): the ship is held at the impact point with velocity
 zeroed and hidden, the chase camera stays focused on the explosion,
 and `stepSim` respawns only when the timer expires (hull 0 then sets
-`gameOver`).
+`gameOver`). The respawn recomputes face `proximity` from the spawn
+point: the dying/game-over paths otherwise skip the normal path's
+`computeProximity`, which would leave the death point's glow frozen on
+the core face (blown out if the ship died against it). The render pose
+likewise snaps to the spawn pose on respawn rather than interpolating
+the prev-pose → spawn line, which could pass through the core and
+render the ship inside/behind a core face.
 `Enter` or clicking the canvas in `main.ts` calls `resetSim` when
 `gameOver` (resetting the aim cursor and firing first) and requests
 pointer lock. A `dying` → respawn transition likewise resets the aim

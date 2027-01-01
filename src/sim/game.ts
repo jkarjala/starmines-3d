@@ -311,6 +311,12 @@ export function stepSim(state: SimState, input: InputState, dt: number, config: 
       state.dying = false;
       state.deathTimer = 0;
       if (state.hull <= 0) state.gameOver = true;
+      // respawnShip teleports the ship to the spawn point, but the faces
+      // still carry proximity measured at the death point (this branch
+      // returns before the normal path's computeProximity, and the
+      // gameOver early return below would skip it forever, leaving the
+      // core face glowing as if the ship were still against it).
+      computeProximity(state.ship.position, config.arena.shipRadius, config.arena, state.faces);
     }
     state.time += dt;
     return;

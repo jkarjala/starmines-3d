@@ -63,6 +63,11 @@ const pointerLockInput = new PointerLockInput();
 pointerLockInput.attach(renderer.domElement, input, config.cursorSensitivity);
 
 const sound = createSoundEngine(config);
+// Create the context eagerly so browsers whose autoplay policy allows
+// a running context at load can play the first landing thump on time;
+// where the policy suspends it, ensure() is a no-op and the first
+// gesture resumes it (see playLogoThump).
+sound.ensure();
 
 const touchInput = new TouchInput();
 touchInput.attach(renderer.domElement, input, {
@@ -79,6 +84,7 @@ touchInput.attach(renderer.domElement, input, {
 window.addEventListener('pointerdown', (event) => {
   if (event.pointerType !== 'touch' || !state.gameOver) return;
   resetSim(state, config, debug.startWave);
+  snapCamera = true;
   input.aimX = 0;
   input.aimY = 0;
   input.firing = false;
@@ -90,6 +96,7 @@ renderer.domElement.addEventListener('click', () => {
   sound.ensure();
   if (state.gameOver) {
     resetSim(state, config, debug.startWave);
+    snapCamera = true;
     input.aimX = 0;
     input.aimY = 0;
     input.firing = false;
@@ -115,6 +122,7 @@ window.addEventListener('keydown', (event) => {
 window.addEventListener('keydown', (event) => {
   if (event.code === 'Enter' && state.gameOver) {
     resetSim(state, config, debug.startWave);
+    snapCamera = true;
     input.aimX = 0;
     input.aimY = 0;
     input.firing = false;
@@ -158,6 +166,10 @@ if (fullscreenButton && typeof document.documentElement.requestFullscreen !== 'f
 let lastTime = performance.now();
 let accumulator = 0;
 let wasDying = false;
+// Set by resetSim restart handlers: the next frame snaps the chase camera
+// to the spawn pose instead of damping through the core/walls from the
+// pre-reset location.
+let snapCamera = false;
 // First-lock tracking for the start logo: no input-lock event is reliable
 // across pointer-lock (pointerlockchange) and touch (direct locked=true),
 // so poll input.locked each frame instead.
@@ -534,6 +546,7 @@ function frame(now: number): void {
   if (frameDt > 0.05) frameDt = 0.05;
   if (frameDt < 0) frameDt = 0;
 
+  let respawned = false;
   if (input.locked) {
     sound.ensure();
     accumulator += frameDt;
@@ -551,6 +564,7 @@ function frame(now: number): void {
       // Respawn: dying -> false means the ship just respawned; drop
       // any pre-death turn/fire inputs.
       if (wasDying && !state.dying) {
+        respawned = true;
         input.aimX = 0;
         input.aimY = 0;
         input.firing = false;
@@ -564,8 +578,17 @@ function frame(now: number): void {
     targetPos.set(state.ship.position.x, state.ship.position.y, state.ship.position.z);
     targetQuat.set(state.ship.orientation.x, state.ship.orientation.y, state.ship.orientation.z, state.ship.orientation.w);
     const alpha = accumulator / config.dt;
-    renderPos.lerpVectors(prevPos, targetPos, alpha);
-    renderQuat.slerpQuaternions(prevQuat, targetQuat, alpha);
+    if (respawned) {
+      // A respawn teleports the ship (death point -> spawn). Interpolating
+      // prevPos -> targetPos would trace a straight line through the core
+      // or walls, rendering the ship inside/behind a core face for a frame.
+      // Snap to the spawn pose instead.
+      renderPos.copy(targetPos);
+      renderQuat.copy(targetQuat);
+    } else {
+      renderPos.lerpVectors(prevPos, targetPos, alpha);
+      renderQuat.slerpQuaternions(prevQuat, targetQuat, alpha);
+    }
     laserRenderer.sync(state, prevLaserPositions, prevLaserActive, alpha);
     enemyRenderer.sync(state, prevEnemies, prevEnemyBolts, alpha);
   } else {
@@ -581,20 +604,28 @@ function frame(now: number): void {
   }
 
   sound.sync(state, input);
-  arenaRenderer.sync(state);
+  const logoAnimated = computeLogoVisible(state, input, hasStarted);
+  const logoVisible = logoAnimated || computeLogoPaused(state, input, hasStarted);
+  const pauseTextTopFraction = logo.sync(logoVisible, frameDt, logoAnimated);
+  if (logo.takeLanding()) sound.playLogoThump();
+  arenaRenderer.sync(state, logo.settlePulse());
   shipRenderer.sync(renderPos, renderQuat, input, !state.dying);
   mineRenderer.sync(state);
   bossRenderer.sync(state);
   pickupRenderer.sync(state, renderPos, input);
   shipVelocity.set(state.ship.velocity.x, state.ship.velocity.y, state.ship.velocity.z);
-  chaseCamera.update(renderPos, renderQuat, shipVelocity, frameDt);
+  if (respawned || snapCamera) {
+    // Damping from the pre-teleport camera position would sweep through
+    // the core/walls; teleport the camera to the follow pose instead.
+    chaseCamera.snap(renderPos, renderQuat, shipVelocity);
+    snapCamera = false;
+  } else {
+    chaseCamera.update(renderPos, renderQuat, shipVelocity, frameDt);
+  }
   if (input.locked) {
     hasStarted = true;
     updateAim(renderPos, renderQuat);
   }
-  const logoAnimated = computeLogoVisible(state, input, hasStarted);
-  const logoVisible = logoAnimated || computeLogoPaused(state, input, hasStarted);
-  const pauseTextTopFraction = logo.sync(logoVisible, frameDt, logoAnimated);
   hud.sync(state, input, hasStarted, pauseTextTopFraction);
   coreHud.sync(state);
   sightline.sync(renderPos, renderQuat, state, input);
