@@ -435,7 +435,12 @@ opaque (black base, depth-writing, emissive proximity/flash glow unchanged)
 so they occlude anything behind them; their border is offset +0.05 along
 the outward normal to avoid z-fighting with the depth-writing plane. The 3D HUD (`src/render/coreHud.ts` +
 THREE-free `src/render/vectorFont.ts`) draws `SCORE`/`WAVE` as
-hand-authored stroke glyphs (`LineSegments`) on all 6 core faces, and
+hand-authored stroke glyphs (`LineSegments`) on all 6 core faces — the
+`SCORE`/`WAVE` titles at 60% glyph size (`TITLE_GLYPH_HEIGHT` /
+`TITLE_GLYPH_ADVANCE`) with the number at full `GLYPH_HEIGHT` /
+`GLYPH_ADVANCE` on a shared baseline (`buildLabelValueSegments`), so a
+6-digit score spans 16.84 of the 20-wide face instead of overflowing
+at 20.24 — and
 the hull line as one miniature ship icon (`buildShipSegments`) per hull
 point — icons disappear one by one as hull drops. One shared geometry
 per line is reused by every face and rebuilt only when that line's

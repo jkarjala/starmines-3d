@@ -1,7 +1,15 @@
 import * as THREE from 'three';
 import type { SimState } from '../sim/game';
 import { CORE_FACE_DEFS } from './arena';
-import { GLYPH_ADVANCE, GLYPH_HEIGHT, LINE_SPACING, buildShipSegments, buildTextSegments } from './vectorFont';
+import {
+  GLYPH_ADVANCE,
+  GLYPH_HEIGHT,
+  LINE_SPACING,
+  TITLE_GLYPH_ADVANCE,
+  TITLE_GLYPH_HEIGHT,
+  buildLabelValueSegments,
+  buildShipSegments,
+} from './vectorFont';
 
 export interface CoreHud {
   sync: (state: SimState) => void;
@@ -71,8 +79,13 @@ export function createCoreHud(scene: THREE.Scene): CoreHud {
     }
   }
 
-  function rebuildTextLine(line: number, text: string): void {
-    setLineGeometry(line, buildTextSegments(text, GLYPH_HEIGHT, GLYPH_ADVANCE));
+  // Titles render at the smaller title size; the number keeps the
+  // full glyph size, so a 6-digit score fits cleanly on the face.
+  function rebuildLabelValueLine(line: number, label: string, value: number): void {
+    setLineGeometry(
+      line,
+      buildLabelValueSegments(label, String(value), TITLE_GLYPH_HEIGHT, TITLE_GLYPH_ADVANCE, GLYPH_HEIGHT, GLYPH_ADVANCE),
+    );
   }
 
   function rebuildHullLine(hull: number): void {
@@ -90,11 +103,11 @@ export function createCoreHud(scene: THREE.Scene): CoreHud {
   return {
     sync(state: SimState): void {
       if (state.score !== lastScore) {
-        rebuildTextLine(0, `SCORE ${state.score}`);
+        rebuildLabelValueLine(0, 'SCORE', state.score);
         lastScore = state.score;
       }
       if (state.wave !== lastWave) {
-        rebuildTextLine(1, `WAVE ${state.wave}`);
+        rebuildLabelValueLine(1, 'WAVE', state.wave);
         lastWave = state.wave;
       }
       if (state.hull !== lastHull) {

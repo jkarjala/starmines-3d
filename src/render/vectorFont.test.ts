@@ -3,6 +3,9 @@ import {
   GLYPH_ADVANCE,
   GLYPH_HEIGHT,
   GLYPH_WIDTH_FACTOR,
+  TITLE_GLYPH_ADVANCE,
+  TITLE_GLYPH_HEIGHT,
+  buildLabelValueSegments,
   buildShipSegments,
   buildTextSegments,
   glyphStrokes,
@@ -190,6 +193,52 @@ describe('buildShipSegments', () => {
     const three = buildShipSegments(3, GLYPH_HEIGHT, 0.5);
     const maxX = (s: number[]) => Math.max(...s.filter((_, i) => i % 4 === 0 || i % 4 === 2));
     expect(maxX(three)).toBeGreaterThan(maxX(one));
+  });
+});
+
+describe('buildLabelValueSegments', () => {
+  const labelValue = (label: string, value: string) =>
+    buildLabelValueSegments(label, value, TITLE_GLYPH_HEIGHT, TITLE_GLYPH_ADVANCE, GLYPH_HEIGHT, GLYPH_ADVANCE);
+
+  it('keeps the title smaller than the full-size value', () => {
+    expect(TITLE_GLYPH_HEIGHT).toBeLessThan(GLYPH_HEIGHT);
+    expect(TITLE_GLYPH_ADVANCE).toBeLessThan(GLYPH_ADVANCE);
+    expect(TITLE_GLYPH_HEIGHT).toBeCloseTo(GLYPH_HEIGHT * 0.6);
+    expect(TITLE_GLYPH_ADVANCE).toBeCloseTo(GLYPH_ADVANCE * 0.6);
+  });
+
+  it('fits a 6-digit score cleanly on a 20-wide core face', () => {
+    const segments = labelValue('SCORE', '123456');
+    expect(segments.length % 4).toBe(0);
+    const xs = segments.filter((_, i) => i % 4 === 0 || i % 4 === 2);
+    // Full-size titles span 20.24 units and overflow the face; the
+    // smaller title spans 16.84, leaving >1 u of margin per side.
+    expect(Math.max(...xs)).toBeLessThanOrEqual(9);
+    expect(Math.min(...xs)).toBeGreaterThanOrEqual(-9);
+    expect(Math.max(...xs)).toBeCloseTo(8.42);
+  });
+
+  it('keeps the value at full glyph height on a shared baseline', () => {
+    const segments = labelValue('SCORE', '123456');
+    const ys = segments.filter((_, i) => i % 4 === 1 || i % 4 === 3);
+    expect(Math.max(...ys)).toBeCloseTo(GLYPH_HEIGHT / 2);
+    expect(Math.min(...ys)).toBeCloseTo(-GLYPH_HEIGHT / 2);
+  });
+
+  it('draws the title at title height, baseline-aligned with the value', () => {
+    const segments = labelValue('SCORE', '1');
+    // The first glyph's segments lead the array, in the same order
+    // and count as a standalone 'S'.
+    const firstGlyphCount = buildTextSegments('S', GLYPH_HEIGHT, GLYPH_ADVANCE).length;
+    const titleYs = segments.slice(0, firstGlyphCount).filter((_, i) => i % 4 === 1 || i % 4 === 3);
+    expect(Math.max(...titleYs) - Math.min(...titleYs)).toBeCloseTo(TITLE_GLYPH_HEIGHT);
+    // Bottom-aligned with the full-size digits, not vertically centered.
+    expect(Math.min(...titleYs)).toBeCloseTo(-GLYPH_HEIGHT / 2);
+    expect(Math.max(...titleYs)).toBeCloseTo(-GLYPH_HEIGHT / 2 + TITLE_GLYPH_HEIGHT);
+  });
+
+  it('produces segments for WAVE at title size', () => {
+    expect(labelValue('WAVE', '12').length).toBeGreaterThan(0);
   });
 });
 
