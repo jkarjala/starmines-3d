@@ -617,6 +617,114 @@ describe('twin salvo and orbit reversal', () => {
   });
 });
 
+describe('enraged-kind hit reverses orbit and rotates plane', () => {
+  function snapshotBasis(state: SimState): { orbitU: Vec3; orbitV: Vec3; orbitAxis: Vec3 } {
+    return {
+      orbitU: { ...state.boss.orbitU },
+      orbitV: { ...state.boss.orbitV },
+      orbitAxis: { ...state.boss.orbitAxis },
+    };
+  }
+
+  function hitBoss(state: SimState): void {
+    placeLaser(state, state.boss.position.x, state.boss.position.y, state.boss.position.z);
+    checkLaserBossCollisions(state, DEFAULT_CONFIG);
+  }
+
+  it('wave 12 enraged flips and rotates 30° before the runtime enraged flag', () => {
+    const state = grownBoss(12);
+    expect(state.boss.behavior).toBe('enraged');
+    expect(state.boss.enraged).toBe(false);
+    const beforeSpeed = state.boss.orbitSpeed;
+    const before = snapshotBasis(state);
+    const beforePosition = { ...state.boss.position };
+    hitBoss(state);
+    expect(state.boss.orbitSpeed).toBe(-beforeSpeed);
+    expect(Math.abs(state.boss.orbitSpeed)).toBe(Math.abs(beforeSpeed));
+    expect(state.boss.position).toEqual(beforePosition);
+    // Basis stays mutually orthonormal after the rotation.
+    for (const v of [state.boss.orbitU, state.boss.orbitV, state.boss.orbitAxis]) {
+      expect(length(v)).toBeCloseTo(1, 10);
+    }
+    expect(dot(state.boss.orbitU, state.boss.orbitV)).toBeCloseTo(0, 10);
+    expect(dot(state.boss.orbitU, state.boss.orbitAxis)).toBeCloseTo(0, 10);
+    expect(dot(state.boss.orbitV, state.boss.orbitAxis)).toBeCloseTo(0, 10);
+    expect(dot(before.orbitAxis, state.boss.orbitAxis)).toBeCloseTo(Math.cos(Math.PI / 6), 10);
+    updateBoss(state, dt, DEFAULT_CONFIG);
+    expect(length(state.boss.position)).toBeCloseTo(DEFAULT_CONFIG.bossCoreOrbitRadius, 10);
+    expect(dot(state.boss.position, state.boss.orbitAxis)).toBeCloseTo(0, 10);
+  });
+
+  it('wave 16 enragedTwinSalvo flips exactly once and rotates 30°', () => {
+    const state = grownBoss(16);
+    expect(state.boss.behavior).toBe('enragedTwinSalvo');
+    const beforeSpeed = state.boss.orbitSpeed;
+    const beforeAxis = { ...state.boss.orbitAxis };
+    hitBoss(state);
+    expect(state.boss.orbitSpeed).toBe(-beforeSpeed);
+    expect(Math.abs(state.boss.orbitSpeed)).toBe(Math.abs(beforeSpeed));
+    expect(dot(beforeAxis, state.boss.orbitAxis)).toBeCloseTo(Math.cos(Math.PI / 6), 10);
+  });
+
+  it('twinSalvo flips without rotating; standard is unchanged', () => {
+    const twin = grownBoss(8);
+    const twinBeforeSpeed = twin.boss.orbitSpeed;
+    const twinBefore = snapshotBasis(twin);
+    hitBoss(twin);
+    expect(twin.boss.orbitSpeed).toBe(-twinBeforeSpeed);
+    expect(twin.boss.orbitU).toEqual(twinBefore.orbitU);
+    expect(twin.boss.orbitV).toEqual(twinBefore.orbitV);
+    expect(twin.boss.orbitAxis).toEqual(twinBefore.orbitAxis);
+
+    const standard = grownBoss(4);
+    const standardBeforeSpeed = standard.boss.orbitSpeed;
+    const standardBefore = snapshotBasis(standard);
+    hitBoss(standard);
+    expect(standard.boss.orbitSpeed).toBe(standardBeforeSpeed);
+    expect(standard.boss.orbitU).toEqual(standardBefore.orbitU);
+    expect(standard.boss.orbitV).toEqual(standardBefore.orbitV);
+    expect(standard.boss.orbitAxis).toEqual(standardBefore.orbitAxis);
+  });
+
+  it('rotations are cumulative: two shrink-starting hits rotate 60° and restore speed sign', () => {
+    const state = grownBoss(12);
+    const originalSpeed = state.boss.orbitSpeed;
+    const originalAxis = { ...state.boss.orbitAxis };
+    hitBoss(state);
+    updateBoss(state, DEFAULT_CONFIG.bossShrinkDuration, DEFAULT_CONFIG);
+    expect(state.boss.scalePhase).toBe('expanding');
+    updateBoss(state, DEFAULT_CONFIG.bossExpandDuration, DEFAULT_CONFIG);
+    expect(state.boss.scalePhase).toBe('idle');
+    expect(orbitingMines(state).length).toBeGreaterThan(0);
+    hitBoss(state);
+    // Approximately 60°: the radial axis drifted slightly while the boss
+    // orbited through shrink/expand, so the two 30° rotations are about
+    // different axes and the total is not exactly cos(pi/3).
+    expect(dot(originalAxis, state.boss.orbitAxis)).toBeCloseTo(Math.cos(Math.PI / 3), 3);
+    expect(state.boss.orbitSpeed).toBe(originalSpeed);
+  });
+
+  it('does not rotate on hits while shrinking or growing', () => {
+    const shrinking = grownBoss(12);
+    hitBoss(shrinking);
+    expect(shrinking.boss.scalePhase).toBe('shrinking');
+    const axisAfterFirst = { ...shrinking.boss.orbitAxis };
+    const speedAfterFirst = shrinking.boss.orbitSpeed;
+    hitBoss(shrinking);
+    expect(shrinking.boss.orbitAxis).toEqual(axisAfterFirst);
+    expect(shrinking.boss.orbitSpeed).toBe(speedAfterFirst);
+
+    const growing = spawnWaveAndBoss(12);
+    expect(growing.boss.spawnAge).toBeLessThan(DEFAULT_CONFIG.mineGrowDuration);
+    const growingAxis = { ...growing.boss.orbitAxis };
+    const growingSpeed = growing.boss.orbitSpeed;
+    hitBoss(growing);
+    expect(growing.boss.orbitAxis).toEqual(growingAxis);
+    expect(growing.boss.orbitSpeed).toBe(growingSpeed);
+    expect(growing.boss.scalePhase).toBe('idle');
+  });
+});
+
 describe('enrage', () => {
   function deactivateOrbiting(state: SimState, keep: number): void {
     const mines = orbitingMines(state);

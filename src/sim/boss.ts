@@ -696,6 +696,35 @@ export function updateBoss(state: SimState, dt: number, config: SimConfig): void
   }
 }
 
+// Rotate the (orbitU, orbitV, orbitAxis) orbit basis by
+// config.bossEnragedHitPlaneRotation around the current radial
+// direction (normalized boss.position) via Rodrigues' formula.
+// Rotating around the radial vector leaves c*orbitU + s*orbitV
+// unchanged at the same angle, so the boss position is preserved;
+// only the plane tilts. All three basis vectors rotate together so
+// they stay mutually orthonormal. No-op on a zero position.
+function rotateOrbitBasisAroundRadial(state: SimState, config: SimConfig): void {
+  const boss = state.boss;
+  const scratch = state.scratch;
+  if (!vec3Normalize(scratch.tmpVec, boss.position)) return;
+  const cos = Math.cos(config.bossEnragedHitPlaneRotation);
+  const sin = Math.sin(config.bossEnragedHitPlaneRotation);
+  for (let i = 0; i < 3; i++) {
+    const v = i === 0 ? boss.orbitU : i === 1 ? boss.orbitV : boss.orbitAxis;
+    scratch.tmpVec2.x = v.x;
+    scratch.tmpVec2.y = v.y;
+    scratch.tmpVec2.z = v.z;
+    vec3Cross(scratch.tmpVec3, scratch.tmpVec, scratch.tmpVec2);
+    const f = vec3Dot(scratch.tmpVec, scratch.tmpVec2) * (1 - cos);
+    const newX = scratch.tmpVec2.x * cos + scratch.tmpVec3.x * sin + scratch.tmpVec.x * f;
+    const newY = scratch.tmpVec2.y * cos + scratch.tmpVec3.y * sin + scratch.tmpVec.y * f;
+    const newZ = scratch.tmpVec2.z * cos + scratch.tmpVec3.z * sin + scratch.tmpVec.z * f;
+    v.x = newX;
+    v.y = newY;
+    v.z = newZ;
+  }
+}
+
 // Laser (point) vs boss sphere at the current radius. The laser is
 // always consumed. No effect while growing or mid shrink/expand.
 // Idle with orbiting mines remaining starts the shrink; idle with
@@ -719,7 +748,12 @@ export function checkLaserBossCollisions(state: SimState, config: SimConfig): vo
       if (hasOrbitingMine(boss)) {
         boss.scalePhase = 'shrinking';
         boss.scaleTimer = config.bossShrinkDuration;
-        if (isTwinBehavior(boss.behavior)) boss.orbitSpeed = -boss.orbitSpeed;
+        if (isTwinBehavior(boss.behavior) || isEnragedBehavior(boss.behavior)) {
+          boss.orbitSpeed = -boss.orbitSpeed;
+        }
+        if (isEnragedBehavior(boss.behavior)) {
+          rotateOrbitBasisAroundRadial(state, config);
+        }
       } else {
         deactivateBoss(state);
         recordExplosion(state, 'boss', boss.position.x, boss.position.y, boss.position.z, boss.velocity);

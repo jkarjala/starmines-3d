@@ -313,7 +313,14 @@ the second reuses the same led direction rotated by a deterministic
 by the led direction and the player's lateral velocity component
 (boss orbit tangent fallback), covering the dodge lane. On a twin behavior, each laser
 hit that starts a shrink flips `boss.orbitSpeed`'s sign (magnitude
-preserved). On `enraged`/`enragedTwinSalvo`, once the orbiting count
+preserved). On an enraged-kind behavior (`enraged` /
+`enragedTwinSalvo`, gated by behavior rather than the runtime
+`enraged` flag), such a hit additionally rotates the orbit plane by
+`config.bossEnragedHitPlaneRotation` (30°) around the current radial
+direction (normalized `boss.position`), rotating `orbitU` / `orbitV`
+/ `orbitAxis` together so the basis stays orthonormal and the boss
+position is preserved at the same `angle`; rotations are cumulative
+and twin-only bosses reverse without rotating. On `enraged`/`enragedTwinSalvo`, once the orbiting count
 first falls below 50% of the initial count
 (`orbiting * 2 < initialMineCount`), `orbitSpeed` is multiplied by
 `config.bossEnrageMultiplier` (1.6) once (`enraged` flag). Once

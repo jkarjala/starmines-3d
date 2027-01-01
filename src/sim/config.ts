@@ -96,6 +96,7 @@ export interface SimConfig {
   bossTwinSalvoSpreadMax: number;
   bossEnrageMultiplier: number;
   bossEnrageFraction: number;
+  bossEnragedHitPlaneRotation: number;
   startHull: number;
   deathDelay: number; // seconds the camera holds on the ship explosion before respawn
   spawnPosition: Vec3;
@@ -185,6 +186,7 @@ export const DEFAULT_CONFIG: SimConfig = {
   bossTwinSalvoSpreadMax: (18 * Math.PI) / 180,
   bossEnrageMultiplier: 1.6,
   bossEnrageFraction: 0.5,
+  bossEnragedHitPlaneRotation: (30 * Math.PI) / 180,
   startHull: 3,
   deathDelay: 1.5,
   spawnPosition: { x: 0, y: 0, z: 28 },
