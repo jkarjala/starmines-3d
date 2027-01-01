@@ -464,15 +464,29 @@ in THREE-free `src/render/logoMath.ts`) is a camera-parented group of
 extruded Audiowide `TextGeometry` letters (one per character of
 "StarMines 3D", `scene.add(camera)` once so camera children render),
 shown before the first pointer/touch lock and again on each transition
-into `state.gameOver` (never during `dying` or mid-game Esc pause, where
-the DOM pause overlay remains). Letters fly up individually, staggered
-left-to-right with ease-out cubic, from below the viewport to a static
-row sharing one font baseline (geometry y = 0 left untranslated; the
-landed baseline sits half the cap height above the viewport centre);
-layout is recomputed each frame from `camera.aspect`/`fov`
-— letter height capped at 20% of viewport height, letters spread evenly
-to span 90% of the visible width when the natural string is narrower,
-and the whole string scaled down uniformly to 90% when wider. Each
+into `state.gameOver` (never during `dying`, where the DOM pause overlay
+remains; on mid-game Esc pause it is shown statically — see the pause
+sentence below). All letters share one easeOutCubic progress (no stagger): the row's
+landing centre stays screen-fixed, but letter offsets from the centre
+are uncompressed, so the row's width/spacing and glyph size magnify
+2.4x at the start depth (5 u) and shrink to final size at the 12 u
+plane; the apparent baseline position rises via `letterFlyY` from below
+the viewport; local mesh scale stays constant, so the
+shrink comes from depth alone. They settle into a static row sharing one
+font baseline (geometry y = 0 left untranslated), staying on the same
+horizontal line throughout the flight. The landed row is centred in the empty band above the `SCORE`
+line on the +Z core face: each frame the world anchor `(0, 7.25, 10)`
+— midway between the top of the SCORE glyphs (3.4 + 2.2/2) and the top
+edge of the 20 u face — plus the face's left/right edges are projected
+onto the logo plane, the row centres on the projected anchor (half the
+cap height above the baseline) and spans 80% of the projected face
+width, leaving equal margins at both sides; when the +Z face is not in
+front of the camera or the anchor projects off-screen it falls back to
+the screen-centred layout. Layout is recomputed each frame from
+`camera.aspect`/`fov` — letter height capped at 20% of viewport
+height, letters spread evenly to span the target width when the natural
+string is narrower, and the whole string scaled down uniformly when
+wider. Each
 letter is a single two-material mesh (`transparent: true`, opacity 1,
 renderOrder 20, so it draws after the transparent arena grid; the front
 lid depth-tests/writes so extrusion walls are occluded behind it and
@@ -484,7 +498,7 @@ via `hud.ts`'s `computeLogoVisible`). The font is vendored as
 `public/fonts/audiowide.typeface.json` (OFL Audiowide, converted once
 from the upstream TTF by the dev-only `tools/convert-audiowide-font.mjs`
 using `opentype.js`; a load failure logs and leaves the logo hidden,
-prompt still working).
+prompt still working). On mid-game pause (started, unlocked, not game over/dying) the logo is also shown, but statically at its landed pose with no fly-in — `computeLogoPaused` in hud.ts, `logo.sync(visible, dt, animate=false)` forcing progress to 1, bypassing core-face anchoring and screen-centred at `LOGO_PAUSE_WIDTH_FRACTION` (0.75) of the viewport width, so its position/size do not vary with camera distance to the core — while `#pause-overlay` remains visible as the resume prompt (it has no dimming background, so the 3D logo behind it stays undimmed, and its resume text is positioned just below the landed logo each frame via the fraction returned by `logo.sync` (`logoTextTopFraction` in `logoMath.ts`) applied in `hud.sync`); start/game-over keep the animated fly-in.
 Aiming converges in 3D (`updateAim` in `src/main.ts`): the virtual
 cursor is converted to NDC via `reticleToNdc` (`src/render/hud.ts`,
 the same 35%-of-min-dimension travel the DOM reticle uses — not

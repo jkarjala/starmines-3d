@@ -9,7 +9,7 @@ import { createChaseCamera } from './render/camera';
 import { createCoreHud } from './render/coreHud';
 import { createEnemyRenderer } from './render/enemies';
 import type { EnemyBoltPrevPose, EnemyPrevPose } from './render/enemies';
-import { computeLogoVisible, createHud, reticleToNdc } from './render/hud';
+import { computeLogoPaused, computeLogoVisible, createHud, reticleToNdc } from './render/hud';
 import { createLogo } from './render/logo';
 import { createLaserRenderer } from './render/lasers';
 import { createMineRenderer } from './render/mines';
@@ -592,9 +592,10 @@ function frame(now: number): void {
     hasStarted = true;
     updateAim(renderPos, renderQuat);
   }
-  const logoVisible = computeLogoVisible(state, input, hasStarted);
-  logo.sync(logoVisible, frameDt);
-  hud.sync(state, input, hasStarted);
+  const logoAnimated = computeLogoVisible(state, input, hasStarted);
+  const logoVisible = logoAnimated || computeLogoPaused(state, input, hasStarted);
+  const pauseTextTopFraction = logo.sync(logoVisible, frameDt, logoAnimated);
+  hud.sync(state, input, hasStarted, pauseTextTopFraction);
   coreHud.sync(state);
   sightline.sync(renderPos, renderQuat, state, input);
   pip.sync(state, input);

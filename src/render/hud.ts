@@ -4,11 +4,17 @@ import type { SimState } from '../sim/game';
 import type { InputState } from '../sim/input';
 
 export interface Hud {
-  sync: (state: SimState, input: InputState, hasStarted: boolean) => void;
+  sync: (state: SimState, input: InputState, hasStarted: boolean, pauseTextTopFraction?: number) => void;
 }
 
 export function computeLogoVisible(state: SimState, input: InputState, hasStarted: boolean): boolean {
   return (!hasStarted && !input.locked && !state.gameOver) || state.gameOver;
+}
+
+// Mid-game pause only (unlocked after having started, not game over,
+// not dying): pre-start and game-over are animated via computeLogoVisible.
+export function computeLogoPaused(state: SimState, input: InputState, hasStarted: boolean): boolean {
+  return hasStarted && !input.locked && !state.gameOver && !state.dying;
 }
 
 // Reticle travel: the cursor moves at most this fraction of the
@@ -42,6 +48,7 @@ export function reticleToNdc(
 // a target's current position.
 export function createHud(config: SimConfig): Hud {
   const pauseOverlay = document.getElementById('pause-overlay');
+  const pauseText = pauseOverlay?.querySelector<HTMLElement>('.overlay-text') ?? null;
   const logoPrompt = document.getElementById('logo-prompt');
   const container = document.getElementById('hud') ?? document.body;
 
@@ -72,9 +79,15 @@ export function createHud(config: SimConfig): Hud {
   let lastLogoPromptText: string | null = null;
 
   return {
-    sync(state: SimState, input: InputState, hasStarted: boolean): void {
+    sync(state: SimState, input: InputState, hasStarted: boolean, pauseTextTopFraction?: number): void {
       const logoVisible = computeLogoVisible(state, input, hasStarted);
+      // The paused logo is rendered statically by logo.ts; the pause
+      // overlay text remains the resume prompt (logoPaused does not
+      // hide the overlay or show #logo-prompt).
       if (pauseOverlay) pauseOverlay.classList.toggle('hidden', input.locked || state.gameOver || logoVisible);
+      if (!input.locked && !state.gameOver && !logoVisible && pauseTextTopFraction !== undefined && pauseText) {
+        pauseText.style.top = `${pauseTextTopFraction * window.innerHeight}px`;
+      }
       if (logoPrompt) {
         logoPrompt.classList.toggle('hidden', !logoVisible);
         if (logoVisible) {

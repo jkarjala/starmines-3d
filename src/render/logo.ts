@@ -3,16 +3,24 @@ import { FontLoader } from 'three/examples/jsm/loaders/FontLoader.js';
 import type { Font } from 'three/examples/jsm/loaders/FontLoader.js';
 import { TextGeometry } from 'three/examples/jsm/geometries/TextGeometry.js';
 import {
+  LOGO_ANCHOR_Y,
+  LOGO_CORE_HALF,
   LOGO_EXTRUDE_DEPTH_FRACTION,
   LOGO_FLY_DURATION,
-  LOGO_FLY_STAGGER,
   LOGO_LETTER_HEIGHT_FRACTION,
   LOGO_PLANE_DISTANCE,
+  LOGO_TARGET_WIDTH_FRACTION,
+  apparentToLogoLocal,
+  computeLogoLanding,
   computeLogoLayout,
+  letterFlyDepth,
   letterFlyY,
   letterProgress,
+  logoTextTopFraction,
+  pausedLogoLanding,
+  projectPointToLogoPlane,
 } from './logoMath';
-import type { LogoLayout, LogoLayoutInput } from './logoMath';
+import type { LogoLayout, LogoLayoutInput, LogoLanding, LogoLocalPose } from './logoMath';
 
 declare global {
   interface ImportMeta {
@@ -21,7 +29,7 @@ declare global {
 }
 
 export interface Logo {
-  sync: (visible: boolean, dt: number) => void;
+  sync: (visible: boolean, dt: number, animate?: boolean) => number;
 }
 
 const TEXT = 'StarMines 3D';
@@ -41,14 +49,15 @@ export function createLogo(scene: THREE.Scene, camera: THREE.PerspectiveCamera):
 
   let built = false;
   let wasVisible = false;
+  let wasAnimating = false;
   let elapsed = 0;
 
   const advances100: number[] = new Array(TEXT.length).fill(0);
   const entries: (LetterEntry | undefined)[] = new Array(TEXT.length).fill(undefined);
   const advances: number[] = new Array(TEXT.length).fill(0);
   // Tallest glyph top (size-100 units) across the string; the landed
-  // baseline sits half that above the viewport centre so cap letters
-  // centre vertically while every letter shares one baseline.
+  // baseline sits half that below the landing centre so cap letters
+  // centre vertically on it while every letter shares one baseline.
   let capTop100 = 0;
   const layout: LogoLayout = { scale: 1, positions: [] };
   const layoutInput: LogoLayoutInput = {
@@ -57,6 +66,12 @@ export function createLogo(scene: THREE.Scene, camera: THREE.PerspectiveCamera):
     advances,
     letterHeight: 0,
   };
+  // Preallocated scratch for projecting the +Z core-face anchor and
+  // its left/right edges from world into camera space each frame.
+  const anchorCam = new THREE.Vector3();
+  const leftCam = new THREE.Vector3();
+  const rightCam = new THREE.Vector3();
+  const flyPose: LogoLocalPose = { x: 0, y: 0, z: 0 };
 
   function onLoad(font: Font): void {
     // TextGeometry/ExtrudeGeometry groups: 0 = front/back lids, 1 = side
@@ -134,19 +149,23 @@ export function createLogo(scene: THREE.Scene, camera: THREE.PerspectiveCamera):
   );
 
   return {
-    sync(visible: boolean, dt: number): void {
-      if (visible && !wasVisible) elapsed = 0;
+    sync(visible: boolean, dt: number, animate = true): number {
+      if (visible && animate && (!wasVisible || !wasAnimating)) elapsed = 0;
       wasVisible = visible;
-      if (!built || !visible) {
-        group.visible = false;
-        return;
-      }
-
-      if (dt > 0) elapsed += dt;
-      group.visible = true;
-
+      wasAnimating = visible && animate;
       const visibleHeight =
         2 * LOGO_PLANE_DISTANCE * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+      if (!built || !visible) {
+        group.visible = false;
+        return logoTextTopFraction(
+          -0.5 * LOGO_LETTER_HEIGHT_FRACTION * visibleHeight,
+          visibleHeight,
+        );
+      }
+
+      if (dt > 0 && animate) elapsed += dt;
+      group.visible = true;
+
       const letterHeight = LOGO_LETTER_HEIGHT_FRACTION * visibleHeight;
       const unitScale = letterHeight / 100;
 
@@ -154,27 +173,68 @@ export function createLogo(scene: THREE.Scene, camera: THREE.PerspectiveCamera):
         advances[i] = (advances100[i] as number) * unitScale;
       }
 
+      let landing: LogoLanding;
+      if (animate) {
+        // Project the +Z core-face anchor (midway between the SCORE
+        // glyphs and the face top) and the face's left/right edges onto
+        // the logo plane. chaseCamera.update() does not refresh
+        // matrixWorldInverse, so refresh it before transforming.
+        camera.updateMatrixWorld();
+        const faceInFront = camera.position.z > LOGO_CORE_HALF;
+        if (faceInFront) {
+          anchorCam.set(0, LOGO_ANCHOR_Y, LOGO_CORE_HALF).applyMatrix4(camera.matrixWorldInverse);
+          leftCam.set(-LOGO_CORE_HALF, LOGO_ANCHOR_Y, LOGO_CORE_HALF).applyMatrix4(camera.matrixWorldInverse);
+          rightCam.set(LOGO_CORE_HALF, LOGO_ANCHOR_Y, LOGO_CORE_HALF).applyMatrix4(camera.matrixWorldInverse);
+        }
+        const anchor = faceInFront ? projectPointToLogoPlane(anchorCam.x, anchorCam.y, anchorCam.z, LOGO_PLANE_DISTANCE) : null;
+        const left = faceInFront ? projectPointToLogoPlane(leftCam.x, leftCam.y, leftCam.z, LOGO_PLANE_DISTANCE) : null;
+        const right = faceInFront ? projectPointToLogoPlane(rightCam.x, rightCam.y, rightCam.z, LOGO_PLANE_DISTANCE) : null;
+        landing = computeLogoLanding(
+          anchor,
+          left,
+          right,
+          visibleHeight * camera.aspect,
+          visibleHeight,
+          LOGO_TARGET_WIDTH_FRACTION * visibleHeight * camera.aspect,
+        );
+      } else {
+        // Static pause pose: always screen-centred at a fixed fraction
+        // of the viewport width, ignoring the core-face anchor.
+        landing = pausedLogoLanding(visibleHeight * camera.aspect);
+      }
+
       layoutInput.aspect = camera.aspect;
       layoutInput.visibleHeight = visibleHeight;
       layoutInput.letterHeight = letterHeight;
+      layoutInput.targetWidth = landing.targetWidth;
       computeLogoLayout(layoutInput, layout);
 
+      // One shared progress value for every letter: the row centre stays
+      // screen-fixed while letter offsets/spacing are uncompressed, so the
+      // overall width falls 2.4x -> 1x as depth recedes 5 -> 12 u; the
+      // apparent baseline position follows letterFlyY, and glyph size
+      // magnifies via depth alone. They stay on one horizontal line.
+      // Static (paused) pose: progress forced to 1, the landed pose.
+      const progress = animate ? letterProgress(elapsed, LOGO_FLY_DURATION) : 1;
+      const depth = letterFlyDepth(progress);
+      let textTopFraction = logoTextTopFraction(
+        -0.5 * LOGO_LETTER_HEIGHT_FRACTION * visibleHeight,
+        visibleHeight,
+      );
       for (let i = 0; i < TEXT.length; i++) {
         const entry = entries[i];
         if (!entry) continue;
         const meshScale = unitScale * layout.scale;
-        const x = (layout.positions[i] as number) + entry.centerX100 * meshScale;
-        // Common baseline: half the cap height above the viewport centre.
-        const landY = -0.5 * capTop100 * meshScale;
-        const y = letterFlyY(
-          letterProgress(elapsed, i, LOGO_FLY_DURATION, LOGO_FLY_STAGGER),
-          visibleHeight,
-          letterHeight,
-          landY,
-        );
-        entry.mesh.position.set(x, y, 0);
+        const x = (layout.positions[i] as number) + landing.centerX + entry.centerX100 * meshScale;
+        // Common baseline: half the cap height below the landing centre.
+        const landY = landing.centerY - 0.5 * capTop100 * meshScale;
+        textTopFraction = logoTextTopFraction(landY, visibleHeight);
+        const y = letterFlyY(progress, visibleHeight, letterHeight, landY);
+        apparentToLogoLocal(x, y, depth, LOGO_PLANE_DISTANCE, flyPose, landing.centerX);
+        entry.mesh.position.set(flyPose.x, flyPose.y, flyPose.z);
         entry.mesh.scale.setScalar(meshScale);
       }
+      return textTopFraction;
     },
   };
 }

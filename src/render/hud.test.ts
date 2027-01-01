@@ -1,5 +1,51 @@
 import { describe, expect, it } from 'vitest';
-import { RETICLE_MAX_FRACTION, reticleToNdc } from './hud';
+import { RETICLE_MAX_FRACTION, computeLogoPaused, computeLogoVisible, reticleToNdc } from './hud';
+import type { SimState } from '../sim/game';
+import type { InputState } from '../sim/input';
+
+const stateOf = (gameOver = false, dying = false) => ({ gameOver, dying }) as unknown as SimState;
+const inputOf = (locked = false) => ({ locked }) as unknown as InputState;
+
+describe('computeLogoVisible', () => {
+  it('true pre-start unlocked not gameOver', () => {
+    expect(computeLogoVisible(stateOf(false, false), inputOf(false), false)).toBe(true);
+  });
+
+  it('false pre-start locked', () => {
+    expect(computeLogoVisible(stateOf(false, false), inputOf(true), false)).toBe(false);
+  });
+
+  it('false started unlocked not gameOver (pause, not animated)', () => {
+    expect(computeLogoVisible(stateOf(false, false), inputOf(false), true)).toBe(false);
+  });
+
+  it('true on gameOver started, unlocked and locked', () => {
+    expect(computeLogoVisible(stateOf(true, false), inputOf(false), true)).toBe(true);
+    expect(computeLogoVisible(stateOf(true, false), inputOf(true), true)).toBe(true);
+  });
+});
+
+describe('computeLogoPaused', () => {
+  it('true only for started + unlocked + !gameOver + !dying', () => {
+    expect(computeLogoPaused(stateOf(false, false), inputOf(false), true)).toBe(true);
+  });
+
+  it('false when not started', () => {
+    expect(computeLogoPaused(stateOf(false, false), inputOf(false), false)).toBe(false);
+  });
+
+  it('false when locked', () => {
+    expect(computeLogoPaused(stateOf(false, false), inputOf(true), true)).toBe(false);
+  });
+
+  it('false on gameOver', () => {
+    expect(computeLogoPaused(stateOf(true, false), inputOf(false), true)).toBe(false);
+  });
+
+  it('false when dying', () => {
+    expect(computeLogoPaused(stateOf(false, true), inputOf(false), true)).toBe(false);
+  });
+});
 
 describe('reticleToNdc', () => {
   const out = { x: 0, y: 0 };
