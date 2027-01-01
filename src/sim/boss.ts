@@ -4,7 +4,7 @@ import type { SimConfig } from './config';
 import type { SimState } from './game';
 import { damageShip, MINE_HIT_RADIUS_SCALE, recordExplosion } from './mines';
 import type { Rng } from './rng';
-import { computeLeadTarget, vec3Copy, vec3Cross, vec3Length, vec3Normalize, vec3Scale } from './vec3';
+import { computeLeadTarget, vec3Copy, vec3Cross, vec3Dot, vec3Length, vec3Normalize, vec3Scale } from './vec3';
 import type { Vec3 } from './vec3';
 import { getWaveSpec } from './waves';
 import type { BossBehavior } from './waves';
@@ -170,6 +170,14 @@ function hasOrbitingMine(boss: Boss): boolean {
   return false;
 }
 
+function firstOrbitingMineIndex(boss: Boss): number {
+  for (let i = 0; i < boss.mines.length; i++) {
+    const mine = boss.mines[i];
+    if (mine && mine.state === 'orbit') return i;
+  }
+  return -1;
+}
+
 function deactivateBoss(state: SimState): void {
   const boss = state.boss;
   boss.active = false;
@@ -203,62 +211,90 @@ function recomputeOrbitingMinePositions(boss: Boss, config: SimConfig): void {
   }
 }
 
-// Launch the first remaining orbiting mine (lowest pool index) at
-// the ship, leading it by its current velocity. When spread is
-// non-zero the launch direction is rotated by that angle (Rodrigues'
-// formula around the axis perpendicular to the direction and +Y).
-function launchMine(state: SimState, config: SimConfig, spread = 0): void {
-  const boss = state.boss;
-  let mine: BossMine | undefined;
-  for (let i = 0; i < boss.mines.length; i++) {
-    const candidate = boss.mines[i];
-    if (candidate && candidate.state === 'orbit') {
-      mine = candidate;
-      break;
-    }
-  }
-  if (!mine) return;
-  mine.state = 'launched';
-  mine.life = config.bossMineLife;
-  // Lead the ship by its current velocity. Distance is measured from
-  // the mine's actual orbiting position, not from the boss centre.
+// Compute the velocity-led launch direction from mine's orbiting
+// position, normalized into state.scratch.tmpVec2. Falls back to
+// boss.velocity, then (0, 0, -1), when normalization fails.
+function computeLedDirection(state: SimState, config: SimConfig, mine: BossMine): void {
   const scratch = state.scratch;
   const boltSpeed = config.enemyBoltSpeed;
+  // Lead the ship by its current velocity. Distance is measured from
+  // the mine's actual orbiting position, not from the boss centre.
   computeLeadTarget(scratch.tmpVec, state.ship.position, state.ship.velocity, mine.position, boltSpeed);
   scratch.tmpVec2.x = scratch.tmpVec.x - mine.position.x;
   scratch.tmpVec2.y = scratch.tmpVec.y - mine.position.y;
   scratch.tmpVec2.z = scratch.tmpVec.z - mine.position.z;
   if (!vec3Normalize(scratch.tmpVec2, scratch.tmpVec2)) {
-    if (!vec3Normalize(scratch.tmpVec2, boss.velocity)) {
+    if (!vec3Normalize(scratch.tmpVec2, state.boss.velocity)) {
       scratch.tmpVec2.x = 0;
       scratch.tmpVec2.y = 0;
       scratch.tmpVec2.z = -1;
     }
   }
-  if (spread !== 0) {
+}
+
+function launchMineWithDirection(state: SimState, config: SimConfig, mine: BossMine, dir: Vec3): void {
+  mine.state = 'launched';
+  mine.life = config.bossMineLife;
+  vec3Scale(mine.velocity, dir, config.enemyBoltSpeed);
+}
+
+// Rotate dir (state.scratch.tmpVec2) in place by angle toward the
+// player's lateral dodge lane, using Rodrigues' formula. The
+// reference vector goes into scratch.tmpVec, the rotation axis into
+// scratch.tmpVec3, and k x v into scratch.tmpVec4. Primary reference
+// is the component of ship.velocity perpendicular to dir; when that
+// is below 1.0 u/s, fall back to boss.velocity projected
+// perpendicular to dir, and when that projection is degenerate,
+// keep the world +Y axis fallback (axis (1, 0, 0) when dir is
+// parallel to +Y).
+function rotateLedDirectionToward(state: SimState, config: SimConfig, dir: Vec3, angle: number): void {
+  const scratch = state.scratch;
+  // lateral = ship.velocity - dir * dot(ship.velocity, dir)
+  const lateralDot = vec3Dot(state.ship.velocity, dir);
+  scratch.tmpVec.x = state.ship.velocity.x - dir.x * lateralDot;
+  scratch.tmpVec.y = state.ship.velocity.y - dir.y * lateralDot;
+  scratch.tmpVec.z = state.ship.velocity.z - dir.z * lateralDot;
+  let hasReference = vec3Length(scratch.tmpVec) >= 1.0;
+  if (!hasReference) {
+    // Fall back to boss.velocity projected perpendicular to dir.
+    const tangentDot = vec3Dot(state.boss.velocity, dir);
+    scratch.tmpVec.x = state.boss.velocity.x - dir.x * tangentDot;
+    scratch.tmpVec.y = state.boss.velocity.y - dir.y * tangentDot;
+    scratch.tmpVec.z = state.boss.velocity.z - dir.z * tangentDot;
+    hasReference = vec3Length(scratch.tmpVec) >= 1e-6;
+  }
+  if (hasReference) {
+    // Positive rotation around normalize(cross(dir, reference))
+    // moves dir toward the reference.
+    vec3Cross(scratch.tmpVec3, dir, scratch.tmpVec);
+    if (!vec3Normalize(scratch.tmpVec3, scratch.tmpVec3)) {
+      hasReference = false;
+    }
+  }
+  if (!hasReference) {
     // Axis = normalize(cross(dir, (0, 1, 0))) = normalize(-dir.z, 0, dir.x).
-    scratch.tmpVec3.x = -scratch.tmpVec2.z;
+    scratch.tmpVec3.x = -dir.z;
     scratch.tmpVec3.y = 0;
-    scratch.tmpVec3.z = scratch.tmpVec2.x;
+    scratch.tmpVec3.z = dir.x;
     if (!vec3Normalize(scratch.tmpVec3, scratch.tmpVec3)) {
       scratch.tmpVec3.x = 1;
       scratch.tmpVec3.y = 0;
       scratch.tmpVec3.z = 0;
     }
-    const cos = Math.cos(spread);
-    const sin = Math.sin(spread);
-    const dot = scratch.tmpVec3.x * scratch.tmpVec2.x + scratch.tmpVec3.y * scratch.tmpVec2.y + scratch.tmpVec3.z * scratch.tmpVec2.z;
-    // k x v into tmpVec4.
-    scratch.tmpVec4.x = scratch.tmpVec3.y * scratch.tmpVec2.z - scratch.tmpVec3.z * scratch.tmpVec2.y;
-    scratch.tmpVec4.y = scratch.tmpVec3.z * scratch.tmpVec2.x - scratch.tmpVec3.x * scratch.tmpVec2.z;
-    scratch.tmpVec4.z = scratch.tmpVec3.x * scratch.tmpVec2.y - scratch.tmpVec3.y * scratch.tmpVec2.x;
-    const f = dot * (1 - cos);
-    scratch.tmpVec2.x = scratch.tmpVec2.x * cos + scratch.tmpVec4.x * sin + scratch.tmpVec3.x * f;
-    scratch.tmpVec2.y = scratch.tmpVec2.y * cos + scratch.tmpVec4.y * sin + scratch.tmpVec3.y * f;
-    scratch.tmpVec2.z = scratch.tmpVec2.z * cos + scratch.tmpVec4.z * sin + scratch.tmpVec3.z * f;
-    vec3Normalize(scratch.tmpVec2, scratch.tmpVec2);
   }
-  vec3Scale(mine.velocity, scratch.tmpVec2, boltSpeed);
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  const dot = vec3Dot(scratch.tmpVec3, dir);
+  // k x v into tmpVec4.
+  vec3Cross(scratch.tmpVec4, scratch.tmpVec3, dir);
+  const f = dot * (1 - cos);
+  const newX = dir.x * cos + scratch.tmpVec4.x * sin + scratch.tmpVec3.x * f;
+  const newY = dir.y * cos + scratch.tmpVec4.y * sin + scratch.tmpVec3.y * f;
+  const newZ = dir.z * cos + scratch.tmpVec4.z * sin + scratch.tmpVec3.z * f;
+  dir.x = newX;
+  dir.y = newY;
+  dir.z = newZ;
+  vec3Normalize(dir, dir);
 }
 
 // Advance the shrink -> expand state machine by dt, consuming dt
@@ -280,13 +316,25 @@ function advanceScalePhase(state: SimState, dt: number, config: SimConfig): void
       } else {
         boss.scalePhase = 'idle';
         boss.scaleTimer = 0;
-        if (isTwinBehavior(boss.behavior)) {
-          launchMine(state, config, config.bossTwinSalvoSpread);
-          if (hasOrbitingMine(boss)) {
-            launchMine(state, config, -config.bossTwinSalvoSpread);
+        const firstIndex = firstOrbitingMineIndex(boss);
+        const firstMine = firstIndex >= 0 ? boss.mines[firstIndex] : undefined;
+        if (firstMine) {
+          computeLedDirection(state, config, firstMine);
+          // First mine's velocity is written before rotation mutates
+          // scratch.tmpVec2 for the second mine.
+          launchMineWithDirection(state, config, firstMine, state.scratch.tmpVec2);
+          if (isTwinBehavior(boss.behavior)) {
+            const secondIndex = firstOrbitingMineIndex(boss);
+            const secondMine = secondIndex >= 0 ? boss.mines[secondIndex] : undefined;
+            if (secondMine) {
+              const angle =
+                config.bossTwinSalvoSpreadMin +
+                (config.bossTwinSalvoSpreadMax - config.bossTwinSalvoSpreadMin) *
+                  (((secondIndex * 3) % 8) / 7);
+              rotateLedDirectionToward(state, config, state.scratch.tmpVec2, angle);
+              launchMineWithDirection(state, config, secondMine, state.scratch.tmpVec2);
+            }
           }
-        } else {
-          launchMine(state, config);
         }
       }
     }

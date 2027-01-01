@@ -305,8 +305,13 @@ current velocity via `computeLeadTarget` (`src/sim/vec3.ts`, distance
 measured from the mine's actual orbiting position, guarded against
 `enemyBoltSpeed <= 0`). Behaviors differ on that launch: `standard`
 and `enraged` launch one mine; `twinSalvo` and `enragedTwinSalvo`
-launch two at `±config.bossTwinSalvoSpread` (0.12 rad), the second
-only if another orbiting mine remains. On a twin behavior, each laser
+launch two, the second only if another orbiting mine remains: the
+first mine is unrotated and velocity-led from its own position, and
+the second reuses the same led direction rotated by a deterministic
+`config.bossTwinSalvoSpreadMin`–`config.bossTwinSalvoSpreadMax`
+(12°–18°) spread derived from its pool index, in the plane spanned
+by the led direction and the player's lateral velocity component
+(boss orbit tangent fallback), covering the dodge lane. On a twin behavior, each laser
 hit that starts a shrink flips `boss.orbitSpeed`'s sign (magnitude
 preserved). On `enraged`/`enragedTwinSalvo`, once the orbiting count
 first falls below 50% of the initial count

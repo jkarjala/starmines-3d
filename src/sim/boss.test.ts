@@ -19,6 +19,8 @@ import { createInputState } from './input';
 import { spawnHunters } from './enemies';
 import { seedWaveRng, spawnWave } from './mines';
 import type { Laser } from './lasers';
+import { computeLeadTarget } from './vec3';
+import type { Vec3 } from './vec3';
 
 const dt = DEFAULT_CONFIG.dt;
 
@@ -431,42 +433,172 @@ describe('launched mines', () => {
 });
 
 describe('twin salvo and orbit reversal', () => {
-  function runShrinkExpand(state: SimState): void {
+  // Drive only the shrink tick so launch-time positions/velocities can
+  // be captured before the expand tick launches the mines. updateBoss
+  // recomputes orbiting mine positions only after advanceScalePhase
+  // launches them, so positions captured here are the launch positions.
+  function startShrink(state: SimState): void {
     placeLaser(state, state.boss.position.x, state.boss.position.y, state.boss.position.z);
     checkLaserBossCollisions(state, DEFAULT_CONFIG);
     updateBoss(state, DEFAULT_CONFIG.bossShrinkDuration, DEFAULT_CONFIG);
-    updateBoss(state, DEFAULT_CONFIG.bossExpandDuration, DEFAULT_CONFIG);
   }
 
-  it('launches two mines at ±spread with enemyBoltSpeed on wave 8', () => {
+  function expectedLedDirection(shipPosition: Vec3, shipVelocity: Vec3, minePosition: Vec3): Vec3 {
+    const target: Vec3 = { x: 0, y: 0, z: 0 };
+    computeLeadTarget(target, shipPosition, shipVelocity, minePosition, DEFAULT_CONFIG.enemyBoltSpeed);
+    const d: Vec3 = { x: target.x - minePosition.x, y: target.y - minePosition.y, z: target.z - minePosition.z };
+    const len = length(d);
+    return { x: d.x / len, y: d.y / len, z: d.z / len };
+  }
+
+  function unitDirection(v: Vec3): Vec3 {
+    const len = length(v);
+    return { x: v.x / len, y: v.y / len, z: v.z / len };
+  }
+
+  function angleBetween(a: Vec3, b: Vec3): number {
+    return Math.acos(Math.max(-1, Math.min(1, dot(a, b) / (length(a) * length(b)))));
+  }
+
+  function unitPerpendicular(v: Vec3, dir: Vec3): { unit: Vec3; magnitude: number } {
+    const d = dot(v, dir);
+    const perp: Vec3 = { x: v.x - dir.x * d, y: v.y - dir.y * d, z: v.z - dir.z * d };
+    const magnitude = length(perp);
+    return {
+      unit: magnitude > 0 ? { x: perp.x / magnitude, y: perp.y / magnitude, z: perp.z / magnitude } : { x: 0, y: 0, z: 0 },
+      magnitude,
+    };
+  }
+
+  function spreadAngleFor(secondMinePoolIndex: number): number {
+    return (
+      DEFAULT_CONFIG.bossTwinSalvoSpreadMin +
+      (DEFAULT_CONFIG.bossTwinSalvoSpreadMax - DEFAULT_CONFIG.bossTwinSalvoSpreadMin) * (((secondMinePoolIndex * 3) % 8) / 7)
+    );
+  }
+
+  function expectLedDirection(actual: Vec3, expected: Vec3): void {
+    expect(actual.x).toBeCloseTo(expected.x, 10);
+    expect(actual.y).toBeCloseTo(expected.y, 10);
+    expect(actual.z).toBeCloseTo(expected.z, 10);
+  }
+
+  function expectHashedSpread(first: BossMine, second: BossMine, state: SimState): void {
+    const angle = angleBetween(first.velocity, second.velocity);
+    const secondPoolIndex = state.boss.mines.indexOf(second);
+    expect(secondPoolIndex).toBeGreaterThanOrEqual(0);
+    expect(angle).toBeCloseTo(spreadAngleFor(secondPoolIndex), 6);
+    expect(angle).toBeGreaterThanOrEqual(DEFAULT_CONFIG.bossTwinSalvoSpreadMin);
+    expect(angle).toBeLessThanOrEqual(DEFAULT_CONFIG.bossTwinSalvoSpreadMax);
+  }
+
+  it('launches first mine led and second at hashed 12-18 degree spread on wave 8', () => {
     const state = grownBoss(8);
-    placeLaser(state, state.boss.position.x, state.boss.position.y, state.boss.position.z);
-    checkLaserBossCollisions(state, DEFAULT_CONFIG);
-    updateBoss(state, DEFAULT_CONFIG.bossShrinkDuration, DEFAULT_CONFIG);
+    startShrink(state);
     expect(state.boss.scalePhase).toBe('expanding');
-    // Co-locate the two mines about to launch so both share the same
-    // base (unspread) direction; updateBoss recomputes orbiting
-    // positions only after advanceScalePhase launches them.
-    const firstTwo = orbitingMines(state).slice(0, 2);
-    for (const mine of firstTwo) mine.position = { x: 0, y: 0, z: 10 };
+    const orbiting = orbitingMines(state);
+    expect(orbiting).toHaveLength(6);
+    const firstMine = orbiting[0]!;
+    const firstMinePosition = { ...firstMine.position };
+    const shipPosition = { ...state.ship.position };
+    const shipVelocity = { ...state.ship.velocity };
+    const expectedLed = expectedLedDirection(shipPosition, shipVelocity, firstMinePosition);
     updateBoss(state, DEFAULT_CONFIG.bossExpandDuration, DEFAULT_CONFIG);
     expect(state.boss.scalePhase).toBe('idle');
     expect(launchedMines(state)).toHaveLength(2);
     expect(orbitingMines(state)).toHaveLength(4);
-    const [a, b] = launchedMines(state);
-    expect(length(a!.velocity)).toBeCloseTo(DEFAULT_CONFIG.enemyBoltSpeed);
-    expect(length(b!.velocity)).toBeCloseTo(DEFAULT_CONFIG.enemyBoltSpeed);
-    const angle = Math.acos(Math.max(-1, Math.min(1, dot(a!.velocity, b!.velocity) / (length(a!.velocity) * length(b!.velocity)))));
-    expect(angle).toBeCloseTo(2 * DEFAULT_CONFIG.bossTwinSalvoSpread, 6);
+    const [firstLaunched, secondLaunched] = launchedMines(state);
+    expect(firstLaunched).toBe(firstMine);
+    expect(length(firstLaunched!.velocity)).toBeCloseTo(DEFAULT_CONFIG.enemyBoltSpeed);
+    expect(length(secondLaunched!.velocity)).toBeCloseTo(DEFAULT_CONFIG.enemyBoltSpeed);
+    expectLedDirection(unitDirection(firstLaunched!.velocity), expectedLed);
+    expectHashedSpread(firstLaunched!, secondLaunched!, state);
+  });
+
+  it('rotates second mine toward ship lateral velocity over boss tangent fallback', () => {
+    const state = grownBoss(8);
+    startShrink(state);
+    expect(state.boss.scalePhase).toBe('expanding');
+    const firstMine = orbitingMines(state)[0]!;
+    const firstMinePosition = { ...firstMine.position };
+    // Ship 20 u along +Z from the boss, moving at enemyBoltSpeed along
+    // +X. The led direction then has a large component along the ship's
+    // motion, leaving a lateral projection (~42.5 u/s) that dominates
+    // the boss tangent projection (~6.2 u/s, verified numerically).
+    state.ship.position = { x: state.boss.position.x, y: state.boss.position.y, z: state.boss.position.z + 20 };
+    state.ship.velocity = { x: DEFAULT_CONFIG.enemyBoltSpeed, y: 0, z: 0 };
+    const shipPosition = { ...state.ship.position };
+    const shipVelocity = { ...state.ship.velocity };
+    const bossVelocity = { ...state.boss.velocity };
+    const expectedLed = expectedLedDirection(shipPosition, shipVelocity, firstMinePosition);
+    const lateral = unitPerpendicular(shipVelocity, expectedLed);
+    const tangent = unitPerpendicular(bossVelocity, expectedLed);
+    expect(lateral.magnitude).toBeGreaterThanOrEqual(1.0);
+    expect(lateral.magnitude).toBeGreaterThan(5 * tangent.magnitude);
+    updateBoss(state, DEFAULT_CONFIG.bossExpandDuration, DEFAULT_CONFIG);
+    expect(state.boss.scalePhase).toBe('idle');
+    const [firstLaunched, secondLaunched] = launchedMines(state);
+    expect(launchedMines(state)).toHaveLength(2);
+    expect(length(firstLaunched!.velocity)).toBeCloseTo(DEFAULT_CONFIG.enemyBoltSpeed);
+    expect(length(secondLaunched!.velocity)).toBeCloseTo(DEFAULT_CONFIG.enemyBoltSpeed);
+    expectLedDirection(unitDirection(firstLaunched!.velocity), expectedLed);
+    const firstLateral = dot(unitDirection(firstLaunched!.velocity), lateral.unit);
+    const secondLateral = dot(unitDirection(secondLaunched!.velocity), lateral.unit);
+    expect(firstLateral).toBeCloseTo(0, 10);
+    expect(secondLateral).toBeGreaterThan(firstLateral);
+    expect(secondLateral).toBeGreaterThan(0.1); // sin(12 deg) ~= 0.208
+    expectHashedSpread(firstLaunched!, secondLaunched!, state);
+  });
+
+  it('falls back to boss orbit tangent when ship velocity is zero', () => {
+    const state = grownBoss(8);
+    startShrink(state);
+    expect(state.boss.scalePhase).toBe('expanding');
+    const firstMine = orbitingMines(state)[0]!;
+    const firstMinePosition = { ...firstMine.position };
+    state.ship.velocity = { x: 0, y: 0, z: 0 };
+    const shipPosition = { ...state.ship.position };
+    const shipVelocity = { ...state.ship.velocity };
+    // boss.velocity was recomputed by the shrink updateBoss call. The
+    // expand tick recomputes it ~1 deg later, which does not change
+    // the toward-tangent invariants asserted below.
+    const bossVelocity = { ...state.boss.velocity };
+    const expectedLed = expectedLedDirection(shipPosition, shipVelocity, firstMinePosition);
+    const tangent = unitPerpendicular(bossVelocity, expectedLed);
+    expect(length(shipVelocity)).toBe(0);
+    expect(tangent.magnitude).toBeGreaterThan(1.0);
+    updateBoss(state, DEFAULT_CONFIG.bossExpandDuration, DEFAULT_CONFIG);
+    expect(state.boss.scalePhase).toBe('idle');
+    const [firstLaunched, secondLaunched] = launchedMines(state);
+    expect(launchedMines(state)).toHaveLength(2);
+    expect(length(firstLaunched!.velocity)).toBeCloseTo(DEFAULT_CONFIG.enemyBoltSpeed);
+    expect(length(secondLaunched!.velocity)).toBeCloseTo(DEFAULT_CONFIG.enemyBoltSpeed);
+    expectLedDirection(unitDirection(firstLaunched!.velocity), expectedLed);
+    const firstTangent = dot(unitDirection(firstLaunched!.velocity), tangent.unit);
+    const secondTangent = dot(unitDirection(secondLaunched!.velocity), tangent.unit);
+    expect(firstTangent).toBeCloseTo(0, 10);
+    expect(secondTangent).toBeGreaterThan(firstTangent);
+    expect(secondTangent).toBeGreaterThan(0.1); // sin(12 deg) ~= 0.208
+    expectHashedSpread(firstLaunched!, secondLaunched!, state);
   });
 
   it('launches only one mine when only one orbiting mine remains', () => {
     const state = grownBoss(8);
     for (const mine of state.boss.mines) if (mine.state === 'orbit' && mine !== orbitingMines(state)[0]) mine.state = 'inactive';
     expect(orbitingMines(state)).toHaveLength(1);
-    runShrinkExpand(state);
+    const loneMine = orbitingMines(state)[0]!;
+    startShrink(state);
+    const loneMinePosition = { ...loneMine.position };
+    const shipPosition = { ...state.ship.position };
+    const shipVelocity = { ...state.ship.velocity };
+    updateBoss(state, DEFAULT_CONFIG.bossExpandDuration, DEFAULT_CONFIG);
     expect(launchedMines(state)).toHaveLength(1);
     expect(orbitingMines(state)).toHaveLength(0);
+    const launched = launchedMines(state)[0]!;
+    expect(launched).toBe(loneMine);
+    expect(length(launched.velocity)).toBeCloseTo(DEFAULT_CONFIG.enemyBoltSpeed);
+    // Lone launch is unspread: direction equals the raw lead direction.
+    expectLedDirection(unitDirection(launched.velocity), expectedLedDirection(shipPosition, shipVelocity, loneMinePosition));
   });
 
   it('flips orbitSpeed sign on a shrink-starting hit for twin behaviors, not standard', () => {

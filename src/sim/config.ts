@@ -92,7 +92,8 @@ export interface SimConfig {
   bossScore: number;
   bossMaxMines: number;
   bossSupplyInterval: number;
-  bossTwinSalvoSpread: number;
+  bossTwinSalvoSpreadMin: number;
+  bossTwinSalvoSpreadMax: number;
   bossEnrageMultiplier: number;
   bossEnrageFraction: number;
   startHull: number;
@@ -180,7 +181,8 @@ export const DEFAULT_CONFIG: SimConfig = {
   bossScore: 1000,
   bossMaxMines: 16,
   bossSupplyInterval: 14,
-  bossTwinSalvoSpread: 0.12,
+  bossTwinSalvoSpreadMin: (12 * Math.PI) / 180,
+  bossTwinSalvoSpreadMax: (18 * Math.PI) / 180,
   bossEnrageMultiplier: 1.6,
   bossEnrageFraction: 0.5,
   startHull: 3,
