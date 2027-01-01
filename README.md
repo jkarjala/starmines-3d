@@ -53,7 +53,7 @@ npm install
 npm run dev
 ```
 
-Open the URL printed by Vite, then click the canvas to lock the pointer and fly.
+Open the URL printed by Vite, then click the canvas to lock the pointer and fly. On first load and on game over, a flying 3D "StarMines 3D" logo animates in above a restart prompt (the font is committed under `public/fonts/`, so no build step is needed).
 
 `npm run dev` listens on all interfaces, so it is also reachable from other
 devices on the local network (e.g. a phone for touch-control debugging).

@@ -459,6 +459,32 @@ right axis stays parallel to the ship's right axis and the wings remain
 horizontal on screen at any roll. DOM HUD is pause/game-over
 overlays, the controls hint, and the gimbal reticle/nose dot; score/wave are shown as 3D text and
 hull as ship icons on the inner core walls (see above).
+The start/game-over logo (`src/render/logo.ts`, pure layout/animation math
+in THREE-free `src/render/logoMath.ts`) is a camera-parented group of
+extruded Audiowide `TextGeometry` letters (one per character of
+"StarMines 3D", `scene.add(camera)` once so camera children render),
+shown before the first pointer/touch lock and again on each transition
+into `state.gameOver` (never during `dying` or mid-game Esc pause, where
+the DOM pause overlay remains). Letters fly up individually, staggered
+left-to-right with ease-out cubic, from below the viewport to a static
+row sharing one font baseline (geometry y = 0 left untranslated; the
+landed baseline sits half the cap height above the viewport centre);
+layout is recomputed each frame from `camera.aspect`/`fov`
+— letter height capped at 20% of viewport height, letters spread evenly
+to span 90% of the visible width when the natural string is narrower,
+and the whole string scaled down uniformly to 90% when wider. Each
+letter is a single two-material mesh (`transparent: true`, opacity 1,
+renderOrder 20, so it draws after the transparent arena grid; the front
+lid depth-tests/writes so extrusion walls are occluded behind it and
+only show as an outer rim): solid red (`0xff2244`) front/back lid group
+and solid white extrusion side walls (DoubleSide, to avoid dashed
+edge-on culling);
+the prompt line below the word is DOM (`#logo-prompt`
+via `hud.ts`'s `computeLogoVisible`). The font is vendored as
+`public/fonts/audiowide.typeface.json` (OFL Audiowide, converted once
+from the upstream TTF by the dev-only `tools/convert-audiowide-font.mjs`
+using `opentype.js`; a load failure logs and leaves the logo hidden,
+prompt still working).
 Aiming converges in 3D (`updateAim` in `src/main.ts`): the virtual
 cursor is converted to NDC via `reticleToNdc` (`src/render/hud.ts`,
 the same 35%-of-min-dimension travel the DOM reticle uses — not

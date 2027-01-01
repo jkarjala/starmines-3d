@@ -9,7 +9,8 @@ import { createChaseCamera } from './render/camera';
 import { createCoreHud } from './render/coreHud';
 import { createEnemyRenderer } from './render/enemies';
 import type { EnemyBoltPrevPose, EnemyPrevPose } from './render/enemies';
-import { createHud, reticleToNdc } from './render/hud';
+import { computeLogoVisible, createHud, reticleToNdc } from './render/hud';
+import { createLogo } from './render/logo';
 import { createLaserRenderer } from './render/lasers';
 import { createMineRenderer } from './render/mines';
 import { createPickupRenderer } from './render/pickups';
@@ -56,6 +57,7 @@ const hud = createHud(config);
 const sightline = createSightline(scene, config);
 const pip = createPip(scene, config);
 const particleRenderer = createParticleRenderer(scene, camera);
+const logo = createLogo(scene, camera);
 
 const pointerLockInput = new PointerLockInput();
 pointerLockInput.attach(renderer.domElement, input, config.cursorSensitivity);
@@ -156,6 +158,10 @@ if (fullscreenButton && typeof document.documentElement.requestFullscreen !== 'f
 let lastTime = performance.now();
 let accumulator = 0;
 let wasDying = false;
+// First-lock tracking for the start logo: no input-lock event is reliable
+// across pointer-lock (pointerlockchange) and touch (direct locked=true),
+// so poll input.locked each frame instead.
+let hasStarted = false;
 
 // Auto-pause when the tab/window leaves the foreground. Desktop already
 // pauses via pointer-lock exit, but touch never unlocks, so without
@@ -582,8 +588,13 @@ function frame(now: number): void {
   pickupRenderer.sync(state, renderPos, input);
   shipVelocity.set(state.ship.velocity.x, state.ship.velocity.y, state.ship.velocity.z);
   chaseCamera.update(renderPos, renderQuat, shipVelocity, frameDt);
-  if (input.locked) updateAim(renderPos, renderQuat);
-  hud.sync(state, input);
+  if (input.locked) {
+    hasStarted = true;
+    updateAim(renderPos, renderQuat);
+  }
+  const logoVisible = computeLogoVisible(state, input, hasStarted);
+  logo.sync(logoVisible, frameDt);
+  hud.sync(state, input, hasStarted);
   coreHud.sync(state);
   sightline.sync(renderPos, renderQuat, state, input);
   pip.sync(state, input);

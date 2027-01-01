@@ -4,7 +4,11 @@ import type { SimState } from '../sim/game';
 import type { InputState } from '../sim/input';
 
 export interface Hud {
-  sync: (state: SimState, input: InputState) => void;
+  sync: (state: SimState, input: InputState, hasStarted: boolean) => void;
+}
+
+export function computeLogoVisible(state: SimState, input: InputState, hasStarted: boolean): boolean {
+  return (!hasStarted && !input.locked && !state.gameOver) || state.gameOver;
 }
 
 // Reticle travel: the cursor moves at most this fraction of the
@@ -38,7 +42,7 @@ export function reticleToNdc(
 // a target's current position.
 export function createHud(config: SimConfig): Hud {
   const pauseOverlay = document.getElementById('pause-overlay');
-  const gameOverOverlay = document.getElementById('game-over-overlay');
+  const logoPrompt = document.getElementById('logo-prompt');
   const container = document.getElementById('hud') ?? document.body;
 
   const noseDot = document.createElement('div');
@@ -65,11 +69,22 @@ export function createHud(config: SimConfig): Hud {
   overchargeIndicator.appendChild(overchargeBar);
   container.appendChild(overchargeIndicator);
   let lastIndicatorText: string | null = null;
+  let lastLogoPromptText: string | null = null;
 
   return {
-    sync(state: SimState, input: InputState): void {
-      if (pauseOverlay) pauseOverlay.classList.toggle('hidden', input.locked || state.gameOver);
-      if (gameOverOverlay) gameOverOverlay.classList.toggle('hidden', !state.gameOver);
+    sync(state: SimState, input: InputState, hasStarted: boolean): void {
+      const logoVisible = computeLogoVisible(state, input, hasStarted);
+      if (pauseOverlay) pauseOverlay.classList.toggle('hidden', input.locked || state.gameOver || logoVisible);
+      if (logoPrompt) {
+        logoPrompt.classList.toggle('hidden', !logoVisible);
+        if (logoVisible) {
+          const logoPromptText = state.gameOver ? 'Click, touch, or press Enter to restart' : 'Click or touch the canvas to resume';
+          if (logoPromptText !== lastLogoPromptText) {
+            logoPrompt.textContent = logoPromptText;
+            lastLogoPromptText = logoPromptText;
+          }
+        }
+      }
 
       // Overcharge / pickup-flash update before the visibility early
       // return so the timer tracks state even while paused/dying.
