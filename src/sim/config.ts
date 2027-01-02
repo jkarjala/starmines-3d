@@ -85,6 +85,7 @@ export interface SimConfig {
   spawnShieldRadius: number;
   spawnShieldFlashDuration: number;
   spawnShieldFadeDuration: number;
+  spawnShieldYScale: number;
   bossRadius: number;
   bossMineRadius: number;
   bossMineOrbitRadius: number;
@@ -179,6 +180,7 @@ export const DEFAULT_CONFIG: SimConfig = {
   spawnShieldRadius: 2.2,
   spawnShieldFlashDuration: 0.25,
   spawnShieldFadeDuration: 0.5,
+  spawnShieldYScale: 0.6,
   bossRadius: 1.5,
   bossMineRadius: 0.5,
   bossMineOrbitRadius: 2.5,

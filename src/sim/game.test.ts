@@ -276,6 +276,7 @@ describe('stepSim', () => {
     const mine = state.mines[0];
     if (!mine) return;
     state.ship.spawnShieldTimer = 0;
+    state.ship.spawnShieldPending = false;
     mine.position = { x: 0, y: 0, z: 28 };
     mine.velocity = { x: 0, y: 0, z: 0 };
     stepSim(state, createInputState(), dt, DEFAULT_CONFIG);
@@ -293,6 +294,7 @@ describe('stepSim', () => {
     const mine = state.mines[0];
     if (!mine) return;
     state.ship.spawnShieldTimer = 0;
+    state.ship.spawnShieldPending = false;
     mine.position = { x: 20.5, y: 0, z: 0 };
     mine.velocity = { x: 0, y: 0, z: 0 };
     stepSim(state, createInputState(), dt, DEFAULT_CONFIG);
@@ -321,6 +323,7 @@ describe('stepSim', () => {
     const mine = state.mines[0];
     if (!mine) return;
     state.ship.spawnShieldTimer = 0;
+    state.ship.spawnShieldPending = false;
     mine.position = { x: 0, y: 0, z: 28 };
     mine.velocity = { x: 0, y: 0, z: 0 };
     stepSim(state, createInputState(), dt, DEFAULT_CONFIG);
@@ -345,6 +348,7 @@ describe('stepSim', () => {
     const mine = state.mines[0];
     if (!mine) return;
     state.ship.spawnShieldTimer = 0;
+    state.ship.spawnShieldPending = false;
     mine.position = { x: 0, y: 0, z: 12 };
     mine.velocity = { x: 0, y: 0, z: 0 };
     stepSim(state, createInputState(), dt, DEFAULT_CONFIG);
@@ -457,10 +461,11 @@ describe('stepSim', () => {
 });
 
 describe('spawn shield', () => {
-  it('resetSim arms the shield and a mine at the spawn point is consumed with no hull loss', () => {
+  it('resetSim pends the shield; first step arms it and a mine at the spawn point is consumed with no hull loss', () => {
     const state = createSimState(DEFAULT_CONFIG);
     resetSim(state, DEFAULT_CONFIG);
-    expect(state.ship.spawnShieldTimer).toBe(DEFAULT_CONFIG.spawnShieldDuration);
+    expect(state.ship.spawnShieldTimer).toBe(0);
+    expect(state.ship.spawnShieldPending).toBe(true);
     const mine = state.mines[0];
     if (!mine) return;
     mine.position = { ...DEFAULT_CONFIG.spawnPosition };
@@ -476,23 +481,26 @@ describe('spawn shield', () => {
     expect(state.ship.spawnShieldTimer).toBeCloseTo(DEFAULT_CONFIG.spawnShieldDuration - dt);
   });
 
-  it('spawn shield is frozen during the spawn hold, then ticks', () => {
+  it('spawn shield stays pending during the spawn hold, then arms and ticks', () => {
     const state = createSimState(DEFAULT_CONFIG);
     resetSim(state, DEFAULT_CONFIG, 10);
     debugAdvanceWave(state, DEFAULT_CONFIG);
     expect(state.wave).toBe(11);
-    expect(state.ship.spawnShieldTimer).toBe(DEFAULT_CONFIG.spawnShieldDuration);
+    expect(state.ship.spawnShieldTimer).toBe(0);
+    expect(state.ship.spawnShieldPending).toBe(true);
     expect(state.spawnHoldTimer).toBe(DEFAULT_CONFIG.fanfareDuration);
     const input = createInputState();
     for (let i = 0; i < 60; i++) {
       stepSim(state, input, dt, DEFAULT_CONFIG);
     }
-    expect(state.ship.spawnShieldTimer).toBe(DEFAULT_CONFIG.spawnShieldDuration);
+    expect(state.ship.spawnShieldTimer).toBe(0);
+    expect(state.ship.spawnShieldPending).toBe(true);
     for (let i = 0; i < 61; i++) {
       stepSim(state, input, dt, DEFAULT_CONFIG);
     }
     expect(state.ship.spawnShieldTimer).toBeLessThan(DEFAULT_CONFIG.spawnShieldDuration);
     expect(state.ship.spawnShieldTimer).toBeGreaterThan(1.9);
+    expect(state.ship.spawnShieldPending).toBe(false);
   });
 
   it('expired shield lets a mine at the ship cost hull and enter the death sequence', () => {
@@ -515,6 +523,9 @@ describe('spawn shield', () => {
       parked.velocity = { x: 0, y: 0, z: 0 };
     }
     const input = createInputState();
+    // Arm the pending shield first (mines parked far, safe); the guard
+    // loop below then drains it as before.
+    stepSim(state, input, dt, DEFAULT_CONFIG);
     for (let guard = 0; state.ship.spawnShieldTimer > 0 && guard < 300; guard++) {
       stepSim(state, input, dt, DEFAULT_CONFIG);
     }
@@ -530,7 +541,7 @@ describe('spawn shield', () => {
     expect(state.flags.shipHitMine).toBe(true);
   });
 
-  it('death respawn re-arms the spawn shield', () => {
+  it('death respawn pends the spawn shield, armed on the next step', () => {
     const state = createSimState(DEFAULT_CONFIG);
     resetSim(state, DEFAULT_CONFIG);
     const mine = state.mines[0];
@@ -548,7 +559,11 @@ describe('spawn shield', () => {
     }
     expect(state.dying).toBe(false);
     expect(state.ship.position).toEqual({ ...DEFAULT_CONFIG.spawnPosition });
-    expect(state.ship.spawnShieldTimer).toBe(DEFAULT_CONFIG.spawnShieldDuration);
+    expect(state.ship.spawnShieldPending).toBe(true);
+    expect(state.ship.spawnShieldTimer).toBe(0);
+    stepSim(state, createInputState(), dt, DEFAULT_CONFIG);
+    expect(state.ship.spawnShieldPending).toBe(false);
+    expect(state.ship.spawnShieldTimer).toBeCloseTo(DEFAULT_CONFIG.spawnShieldDuration - dt);
   });
 });
 

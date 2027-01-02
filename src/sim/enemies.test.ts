@@ -57,11 +57,13 @@ describe('spawnHunters', () => {
     }
   });
 
-  it('arms the spawn shield', () => {
+  it('pends the spawn shield', () => {
     const state = freshState(5);
-    state.ship.spawnShieldTimer = 0;
+    state.ship.spawnShieldTimer = 99;
+    state.ship.spawnShieldPending = false;
     spawnHunters(state, DEFAULT_CONFIG);
-    expect(state.ship.spawnShieldTimer).toBe(DEFAULT_CONFIG.spawnShieldDuration);
+    expect(state.ship.spawnShieldTimer).toBe(0);
+    expect(state.ship.spawnShieldPending).toBe(true);
   });
 
   it('spawns Tier-1 hunters alone on waves 5 and 6, one of each on wave 7', () => {

@@ -13,6 +13,7 @@ export interface ShipState {
   fireCooldown: number;
   alive: boolean;
   spawnShieldTimer: number;
+  spawnShieldPending: boolean;
   shieldFlashTimer: number;
 }
 
@@ -326,6 +327,10 @@ export function respawnShip(ship: ShipState, config: SimConfig): void {
   quatIdentity(ship.orientation);
   ship.fireCooldown = 0;
   ship.alive = true;
-  ship.spawnShieldTimer = config.spawnShieldDuration;
+  ship.spawnShieldTimer = 0;
+  // Shield arms in stepSim on the first step after spawnHoldTimer
+  // reaches 0 (first input step on initial load / when fanfare hold
+  // ends on wave advance), not immediately.
+  ship.spawnShieldPending = true;
   ship.shieldFlashTimer = 0;
 }

@@ -167,27 +167,41 @@ every wave spawn, `seedWaveRng` reseeds `state.rng` from
 `state.wave` at each spawn call site (`resetSim`, `stepSim`
 wave-advance, `debugAdvanceWave`), so wave N's layout is identical
 whether reached by playing from the beginning or via `#debug=N`.
-Spawn shield: `ShipState.spawnShieldTimer` / `shieldFlashTimer`
-(both `0` in `createSimState`) guard the ship for
-`config.spawnShieldDuration` (2 s) after spawning, with
-`spawnShieldRadius` 2.2, `spawnShieldFlashDuration` 0.25, and
-`spawnShieldFadeDuration` 0.5 for the render fade. It is armed by
-`respawnShip` (sets the timer to the duration and clears the flash,
-covering the initial `resetSim` and death-`deathTimer` expiry) and
-at the end of `spawnHunters` (covering `resetSim`, `stepSim`
-wave-advance, and `debugAdvanceWave`). `stepSim` computes
+Spawn shield: `ShipState.spawnShieldTimer`, `shieldFlashTimer`,
+and `spawnShieldPending` (all `0`/`false` in `createSimState`)
+guard the ship for `config.spawnShieldDuration` (2 s) after
+spawning, with `spawnShieldRadius` 2.2,
+`spawnShieldFlashDuration` 0.25, `spawnShieldFadeDuration` 0.5
+for the render fade, and `spawnShieldYScale` 0.6 for the render
+flattening along ship-local Y. Neither arming site sets the timer
+immediately: `respawnShip` (covering the initial `resetSim` and
+death-`deathTimer` expiry) and the end of `spawnHunters` (covering
+`resetSim`, `stepSim` wave-advance, and `debugAdvanceWave`) each
+clear `spawnShieldTimer` to `0` and set `spawnShieldPending =
+true` (`respawnShip` also clears `shieldFlashTimer`; `spawnHunters`
+thus clears any still-running shield). `stepSim` arms a pending
+shield only in the normal path, after `updateMines` (which
+decrements/clamps `spawnHoldTimer` and resumes mine growth on the
+crossing step) and before the collision checks: when
+`spawnShieldPending && spawnHoldTimer <= 0`, pending clears and
+`spawnShieldTimer` is set to `spawnShieldDuration`. On initial
+load the sim does not step until the first click/touch locks
+input, so the shield starts on the first input step; on wave
+advance it starts on the same step the fanfare hold expires and
+targets resume growing (not during the fanfare). A death respawn
+only pends, then arms on the next normal step (the dying branch
+does not arm). `stepSim` computes
 `shieldActive = state.ship.spawnShieldTimer > 0` once before the
 collision checks, passes it as `shielded` to all four
 `damageShip` callers (mine, hunter, enemy bolt, launched mine),
 then decrements `shieldFlashTimer` and — only while
 `spawnHoldTimer <= 0` — `spawnShieldTimer`, after the collision
-checks and before `updatePickups`, using the post-`updateMines`
-`spawnHoldTimer` value so the shield does not tick during the
-fanfare hold. `damageShip(..., shielded)` sets `shieldFlashTimer`
-to `spawnShieldFlashDuration` and returns before `recordExplosion`:
-the attacker is still consumed by the caller, but there is no
-`'ship'` explosion, hull, velocity, or `dying` change, and
-`shielded` takes precedence over the debug `god` flag.
+checks and before `updatePickups`. `damageShip(..., shielded)`
+sets `shieldFlashTimer` to `spawnShieldFlashDuration` and returns
+before `recordExplosion`: the attacker is still consumed by the
+caller, but there is no `'ship'` explosion, hull, velocity, or
+`dying` change, and `shielded` takes precedence over the debug
+`god` flag.
 
 ## Hunter enemies
 `src/sim/enemies.ts`: pooled active hunters (pool of 4, bolts pool of 16)
@@ -534,17 +548,31 @@ horizontal on screen at any roll. DOM HUD is pause/game-over
 overlays, the controls hint, and the gimbal reticle/nose dot; score/wave are shown as 3D text and
 hull as ship icons on the inner core walls (see above).
 The spawn shield (`src/render/shield.ts`, `createShieldRenderer`)
-is a single additive cyan-white (`0x88ffff`) sphere of
-`config.spawnShieldRadius` (2.2), `MeshBasicMaterial` with
-`AdditiveBlending`, `depthWrite: false`, `DoubleSide`,
-`frustumCulled = false`, and `renderOrder` 9 (below the sightline's
-10), synced from the ship's render position next to
-`shipRenderer.sync` in `main.ts`. Its opacity shimmers 0.12–0.28
-via `sin(state.time * 6)` with a scale pulse, fades toward expiry
-in the last `spawnShieldFadeDuration` (0.5 s, minimum factor 0.35),
-and flashes to ~0.85 opacity / 1.12 scale while `shieldFlashTimer`
-runs. It is hidden when `state.dying`, `state.gameOver`, or
-`spawnShieldTimer <= 0`; `sync` allocates nothing.
+is a two-layer wireframe ellipsoid around the ship: a
+`SphereGeometry` of `config.spawnShieldRadius` (2.2) with 16×12
+segments, flattened along ship-local Y by
+`geometry.scale(1, config.spawnShieldYScale, 1)` (0.6) baked in
+before deriving a `WireframeGeometry`, rendered as `LineSegments`
+with a cyan-white (`0x88ffff`) `LineBasicMaterial`, over a faint
+`Mesh` fill from the same geometry with a cyan-white
+`MeshBasicMaterial` (`DoubleSide`). Both layers use
+`AdditiveBlending`, `depthWrite: false`, `frustumCulled = false`,
+and `renderOrder` 9 (below the sightline's 10), and are synced
+next to `shipRenderer.sync` in `main.ts` from the ship's render
+position and `renderQuat` (position, quaternion, and uniform
+scale applied to both layers). Line opacity idles 0.35–0.60 and
+fill opacity 0.03–0.06 via `sin(state.time * 6)` — the shimmer
+advances only through `stepSim`, so it freezes on pause — with a
+`1 + 0.03 * sin` scale pulse, flashing to up to 0.95 line / 0.30
+fill opacity and `1 + 0.12 * flashFactor` scale while
+`shieldFlashTimer` runs (flash terms are 0 when
+`shieldFlashTimer <= 0`). Both opacities are multiplied by the
+fade factor toward expiry in the last `spawnShieldFadeDuration`
+(0.5 s, minimum factor 0.35). Both layers are hidden when
+`state.dying`, `state.gameOver`, or `spawnShieldTimer <= 0` — the
+timer stays `0` (renderer hidden) until `stepSim` arms a pending
+shield, so no shield shows before the first input or during the
+fanfare; `sync` allocates nothing.
 The start/game-over logo (`src/render/logo.ts`, pure layout/animation math
 in THREE-free `src/render/logoMath.ts`) is a camera-parented group of
 per-letter groups built as extruded 3D prisms from the same

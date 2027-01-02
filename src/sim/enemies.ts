@@ -260,7 +260,10 @@ export function spawnHunters(state: SimState, config: SimConfig): void {
     enemy.lockedTarget.z = 0;
     enemy.active = true;
   }
-  state.ship.spawnShieldTimer = config.spawnShieldDuration;
+  // Pend a fresh shield (clearing any still-running one); stepSim arms it
+  // when spawnHoldTimer reaches 0.
+  state.ship.spawnShieldTimer = 0;
+  state.ship.spawnShieldPending = true;
 }
 
 // Slab test: does segment a->b intersect the core AABB [-h, h]^3 at

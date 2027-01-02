@@ -130,6 +130,7 @@ export function createSimState(config: SimConfig): SimState {
       fireCooldown: 0,
       alive: true,
       spawnShieldTimer: 0,
+      spawnShieldPending: false,
       shieldFlashTimer: 0,
     },
     lasers: createLasers(config.laserPoolSize),
@@ -351,6 +352,16 @@ export function stepSim(state: SimState, input: InputState, dt: number, config: 
   updateMines(state, dt, config);
   updateEnemies(state, dt, config);
   updateBoss(state, dt, config);
+  // Arm a pending spawn shield only once the spawn hold has expired.
+  // updateMines above has already decremented spawnHoldTimer (clamping
+  // to 0 on the crossing step, resuming mine growth that same step), so
+  // the shield starts on the same step growth resumes; and this is
+  // before the wave-advance block below, so a fresh spawnHunters pending
+  // plus a newly set hold is not armed prematurely.
+  if (state.ship.spawnShieldPending && state.spawnHoldTimer <= 0) {
+    state.ship.spawnShieldPending = false;
+    state.ship.spawnShieldTimer = config.spawnShieldDuration;
+  }
   checkHunterMineCollisions(state, config);
   checkEnemyBoltMineCollisions(state, config);
   checkLaserMineCollisions(state, config);

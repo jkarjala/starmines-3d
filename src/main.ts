@@ -614,7 +614,7 @@ function frame(now: number): void {
   if (logo.takeLanding()) sound.playLogoThump();
   arenaRenderer.sync(state, logo.settlePulse());
   shipRenderer.sync(renderPos, renderQuat, input, !state.dying);
-  shield.sync(renderPos, state);
+  shield.sync(renderPos, renderQuat, state);
   mineRenderer.sync(state);
   bossRenderer.sync(state);
   pickupRenderer.sync(state, renderPos, input);
