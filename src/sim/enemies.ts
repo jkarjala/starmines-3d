@@ -260,6 +260,7 @@ export function spawnHunters(state: SimState, config: SimConfig): void {
     enemy.lockedTarget.z = 0;
     enemy.active = true;
   }
+  state.ship.spawnShieldTimer = config.spawnShieldDuration;
 }
 
 // Slab test: does segment a->b intersect the core AABB [-h, h]^3 at
@@ -736,7 +737,7 @@ export function checkLaserBoltCollisions(state: SimState, config: SimConfig): vo
 // Ship sphere vs hunter sphere: first hit per step only. The hunter
 // deactivates and the shared damage path runs (god mode still
 // deactivates the hunter and records the explosion).
-export function checkShipHunterCollisions(state: SimState, config: SimConfig, god = false): void {
+export function checkShipHunterCollisions(state: SimState, config: SimConfig, god = false, shielded = false): void {
   const shipRadius = config.arena.shipRadius;
   for (let ei = 0; ei < state.enemies.length; ei++) {
     const enemy = state.enemies[ei];
@@ -747,7 +748,7 @@ export function checkShipHunterCollisions(state: SimState, config: SimConfig, go
     const r = shipRadius + enemyCurrentRadius(enemy, config);
     if (dx * dx + dy * dy + dz * dz < r * r) {
       enemy.active = false;
-      damageShip(state, config, god);
+      damageShip(state, config, god, shielded);
       break; // only first hit per step
     }
   }
@@ -755,7 +756,7 @@ export function checkShipHunterCollisions(state: SimState, config: SimConfig, go
 
 // Enemy bolt vs ship sphere: first hit per step only. The bolt
 // deactivates and the shared damage path runs.
-export function checkEnemyBoltShipCollisions(state: SimState, config: SimConfig, god = false): void {
+export function checkEnemyBoltShipCollisions(state: SimState, config: SimConfig, god = false, shielded = false): void {
   const shipRadius = config.arena.shipRadius;
   for (let bi = 0; bi < state.enemyBolts.length; bi++) {
     const bolt = state.enemyBolts[bi];
@@ -767,7 +768,7 @@ export function checkEnemyBoltShipCollisions(state: SimState, config: SimConfig,
     if (dx * dx + dy * dy + dz * dz < r * r) {
       bolt.active = false;
       bolt.life = 0;
-      damageShip(state, config, god);
+      damageShip(state, config, god, shielded);
       break; // only first hit per step
     }
   }

@@ -418,6 +418,17 @@ describe('launched mines', () => {
     expect(god.dying).toBe(false);
   });
 
+  it('shielded launched mine is consumed with no hull loss, explosion, or death', () => {
+    const state = grownBoss(4);
+    const mine = launchedMineAt(state, state.ship.position.x, state.ship.position.y, state.ship.position.z);
+    checkLaunchedMineShipCollisions(state, DEFAULT_CONFIG, false, true);
+    expect(mine.state).toBe('inactive');
+    expect(state.hull).toBe(DEFAULT_CONFIG.startHull);
+    expect(state.dying).toBe(false);
+    expect(state.explosions.filter((e) => e.active)).toHaveLength(0);
+    expect(state.ship.shieldFlashTimer).toBe(DEFAULT_CONFIG.spawnShieldFlashDuration);
+  });
+
   it('launched mine expires after bossMineLife and on arena hit', () => {
     const state = grownBoss(4);
     const expiring = launchedMineAt(state, 0, 0, 0);

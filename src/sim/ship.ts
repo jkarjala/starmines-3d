@@ -12,6 +12,8 @@ export interface ShipState {
   orientation: Quat;
   fireCooldown: number;
   alive: boolean;
+  spawnShieldTimer: number;
+  shieldFlashTimer: number;
 }
 
 export interface ShipScratch {
@@ -324,4 +326,6 @@ export function respawnShip(ship: ShipState, config: SimConfig): void {
   quatIdentity(ship.orientation);
   ship.fireCooldown = 0;
   ship.alive = true;
+  ship.spawnShieldTimer = config.spawnShieldDuration;
+  ship.shieldFlashTimer = 0;
 }

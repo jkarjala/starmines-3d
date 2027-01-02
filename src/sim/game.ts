@@ -129,6 +129,8 @@ export function createSimState(config: SimConfig): SimState {
       orientation: { x: config.spawnOrientation.x, y: config.spawnOrientation.y, z: config.spawnOrientation.z, w: config.spawnOrientation.w },
       fireCooldown: 0,
       alive: true,
+      spawnShieldTimer: 0,
+      shieldFlashTimer: 0,
     },
     lasers: createLasers(config.laserPoolSize),
     mines: createMines(config.minePoolSize),
@@ -355,12 +357,16 @@ export function stepSim(state: SimState, input: InputState, dt: number, config: 
   checkLaserHunterCollisions(state, config);
   checkLaserBossCollisions(state, config);
   checkLaserLaunchedMineCollisions(state, config);
-  checkLaunchedMineShipCollisions(state, config, debug?.god ?? false);
+  const god = debug?.god ?? false;
+  const shieldActive = state.ship.spawnShieldTimer > 0;
+  checkLaunchedMineShipCollisions(state, config, god, shieldActive);
   checkLaserBoltCollisions(state, config);
   checkLaserPodCollisions(state, config);
-  checkShipMineCollisions(state, config, debug?.god ?? false);
-  checkShipHunterCollisions(state, config, debug?.god ?? false);
-  checkEnemyBoltShipCollisions(state, config, debug?.god ?? false);
+  checkShipMineCollisions(state, config, god, shieldActive);
+  checkShipHunterCollisions(state, config, god, shieldActive);
+  checkEnemyBoltShipCollisions(state, config, god, shieldActive);
+  if (state.ship.shieldFlashTimer > 0) state.ship.shieldFlashTimer = Math.max(0, state.ship.shieldFlashTimer - dt);
+  if (state.ship.spawnShieldTimer > 0 && state.spawnHoldTimer <= 0) state.ship.spawnShieldTimer = Math.max(0, state.ship.spawnShieldTimer - dt);
   updatePickups(state, dt, config);
   // Wave clear: every mine inactive (and not game over) advances to
   // the next wave. This also spawns wave 1 on the first step from a

@@ -140,7 +140,10 @@ drift and bob in the corridor, at least 15 u from the spawn point.
 Mines grow in place from radius 0.1 to full size over one second before
 drifting. Destroying a mine with a laser scores +100. Hitting a mine
 costs 1 hull (start: 3) and respawns the ship at the spawn point with
-zero velocity; hull 0 is game over — press Enter to restart. Clearing
+zero velocity; hull 0 is game over — press Enter to restart. The ship
+is shielded for 2 s after spawning or a wave advance (the timer
+pauses during the wave fanfare hold), so hits during that window
+flash the shield instead of costing hull. Clearing
 all mines, hunters, and the boss advances to the next wave. Score and
 wave are displayed as 3D text and hull as miniature ship icons (one
 per hull point) on all six inner core walls.

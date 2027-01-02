@@ -57,6 +57,13 @@ describe('spawnHunters', () => {
     }
   });
 
+  it('arms the spawn shield', () => {
+    const state = freshState(5);
+    state.ship.spawnShieldTimer = 0;
+    spawnHunters(state, DEFAULT_CONFIG);
+    expect(state.ship.spawnShieldTimer).toBe(DEFAULT_CONFIG.spawnShieldDuration);
+  });
+
   it('spawns Tier-1 hunters alone on waves 5 and 6, one of each on wave 7', () => {
     const cases: { wave: number; kinds: Enemy['kind'][]; tiers: number[]; scores: number[] }[] = [
       { wave: 5, kinds: ['skirmisher'], tiers: [1], scores: [DEFAULT_CONFIG.skirmisherScore] },
@@ -598,6 +605,34 @@ describe('hunter collisions', () => {
     checkShipHunterCollisions(state, DEFAULT_CONFIG);
     expect(enemy.active).toBe(false);
     expect(state.hull).toBe(DEFAULT_CONFIG.startHull - 1);
+  });
+
+  it('shielded hunter contact consumes hunter, preserves hull and velocity, flashes shield', () => {
+    const state = freshState(4);
+    state.ship.velocity = { x: 5, y: -3, z: 2 };
+    const enemy = placeEnemy(state, 0, 'skirmisher', state.ship.position.x, state.ship.position.y, state.ship.position.z);
+    checkShipHunterCollisions(state, DEFAULT_CONFIG, false, true);
+    expect(enemy.active).toBe(false);
+    expect(state.hull).toBe(DEFAULT_CONFIG.startHull);
+    expect(state.dying).toBe(false);
+    expect(state.ship.velocity).toEqual({ x: 5, y: -3, z: 2 });
+    expect(state.explosions.filter((e) => e.active)).toHaveLength(0);
+    expect(state.ship.shieldFlashTimer).toBe(DEFAULT_CONFIG.spawnShieldFlashDuration);
+  });
+
+  it('shielded enemy bolt consumes bolt, preserves hull and velocity, flashes shield', () => {
+    const state = freshState(4);
+    state.ship.velocity = { x: 5, y: -3, z: 2 };
+    const bolt = state.enemyBolts[0]!;
+    bolt.active = true;
+    bolt.position = { ...state.ship.position };
+    checkEnemyBoltShipCollisions(state, DEFAULT_CONFIG, false, true);
+    expect(bolt.active).toBe(false);
+    expect(state.hull).toBe(DEFAULT_CONFIG.startHull);
+    expect(state.dying).toBe(false);
+    expect(state.ship.velocity).toEqual({ x: 5, y: -3, z: 2 });
+    expect(state.explosions.filter((e) => e.active)).toHaveLength(0);
+    expect(state.ship.shieldFlashTimer).toBe(DEFAULT_CONFIG.spawnShieldFlashDuration);
   });
 
   it('hunter destroys a mine and survives', () => {

@@ -480,4 +480,22 @@ describe('checkShipMineCollisions', () => {
     expect(state.hull).toBe(3);
     expect(mine.active).toBe(true);
   });
+
+  it('shielded hit consumes mine, preserves hull and velocity, flashes shield', () => {
+    const state = createSimState(DEFAULT_CONFIG);
+    const mine = state.mines[0];
+    if (!mine) return;
+    state.ship.position = { x: 20, y: 0, z: 0 };
+    state.ship.velocity = { x: 5, y: 0, z: 0 };
+    mine.active = true;
+    mine.radius = DEFAULT_CONFIG.mineRadius;
+    mine.position = { x: 20.5, y: 0, z: 0 };
+    checkShipMineCollisions(state, DEFAULT_CONFIG, false, true);
+    expect(mine.active).toBe(false);
+    expect(state.hull).toBe(DEFAULT_CONFIG.startHull);
+    expect(state.dying).toBe(false);
+    expect(state.ship.velocity).toEqual({ x: 5, y: 0, z: 0 });
+    expect(state.explosions.filter((e) => e.active)).toHaveLength(0);
+    expect(state.ship.shieldFlashTimer).toBe(DEFAULT_CONFIG.spawnShieldFlashDuration);
+  });
 });

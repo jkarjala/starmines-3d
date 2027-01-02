@@ -321,7 +321,11 @@ export function checkLaserMineCollisions(state: SimState, config: SimConfig): vo
 // zeroed), then — unless god mode — decrements hull, zeroes velocity,
 // and enters the death sequence. God mode still records the explosion
 // but leaves hull, velocity, and the death sequence untouched.
-export function damageShip(state: SimState, config: SimConfig, god = false): void {
+export function damageShip(state: SimState, config: SimConfig, god = false, shielded = false): void {
+  if (shielded) {
+    state.ship.shieldFlashTimer = config.spawnShieldFlashDuration;
+    return;
+  }
   recordExplosion(state, 'ship', state.ship.position.x, state.ship.position.y, state.ship.position.z, state.ship.velocity);
   if (!god) {
     state.hull -= 1;
@@ -340,7 +344,7 @@ export function damageShip(state: SimState, config: SimConfig, god = false): voi
 // hull <= 0 -> gameOver once the death sequence completes.
 // God mode (debug): the mine is destroyed and the explosion recorded,
 // but hull, velocity, and the death sequence are untouched.
-export function checkShipMineCollisions(state: SimState, config: SimConfig, god = false): void {
+export function checkShipMineCollisions(state: SimState, config: SimConfig, god = false, shielded = false): void {
   const shipRadius = config.arena.shipRadius;
   for (let mi = 0; mi < state.mines.length; mi++) {
     const mine = state.mines[mi];
@@ -352,7 +356,7 @@ export function checkShipMineCollisions(state: SimState, config: SimConfig, god 
     const r = shipRadius + mineCurrentRadius(mine, config) * MINE_HIT_RADIUS_SCALE;
     if (dx * dx + dy * dy + dz * dz < r * r) {
       mine.active = false;
-      damageShip(state, config, god);
+      damageShip(state, config, god, shielded);
       state.flags.shipHitMine = true;
       break; // only first hit per step
     }

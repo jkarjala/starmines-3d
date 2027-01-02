@@ -81,6 +81,10 @@ export interface SimConfig {
   enemyBoltRadius: number;
   enemyBoltLife: number;
   hunterSpawnGrace: number;
+  spawnShieldDuration: number;
+  spawnShieldRadius: number;
+  spawnShieldFlashDuration: number;
+  spawnShieldFadeDuration: number;
   bossRadius: number;
   bossMineRadius: number;
   bossMineOrbitRadius: number;
@@ -171,6 +175,10 @@ export const DEFAULT_CONFIG: SimConfig = {
   enemyBoltRadius: 0.5,
   enemyBoltLife: 3.5,
   hunterSpawnGrace: 2.5,
+  spawnShieldDuration: 2,
+  spawnShieldRadius: 2.2,
+  spawnShieldFlashDuration: 0.25,
+  spawnShieldFadeDuration: 0.5,
   bossRadius: 1.5,
   bossMineRadius: 0.5,
   bossMineOrbitRadius: 2.5,

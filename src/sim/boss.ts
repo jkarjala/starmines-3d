@@ -791,7 +791,7 @@ export function checkLaserLaunchedMineCollisions(state: SimState, config: SimCon
 
 // Launched mine vs ship sphere: first hit per step only. The mine
 // deactivates and the shared damage path runs.
-export function checkLaunchedMineShipCollisions(state: SimState, config: SimConfig, god = false): void {
+export function checkLaunchedMineShipCollisions(state: SimState, config: SimConfig, god = false, shielded = false): void {
   const r = config.arena.shipRadius + config.bossMineRadius * MINE_HIT_RADIUS_SCALE;
   for (let mi = 0; mi < state.boss.mines.length; mi++) {
     const mine = state.boss.mines[mi];
@@ -802,7 +802,7 @@ export function checkLaunchedMineShipCollisions(state: SimState, config: SimConf
     if (dx * dx + dy * dy + dz * dz < r * r) {
       mine.state = 'inactive';
       mine.life = 0;
-      damageShip(state, config, god);
+      damageShip(state, config, god, shielded);
       break; // only first hit per step
     }
   }

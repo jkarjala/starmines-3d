@@ -14,6 +14,8 @@ function makeShip(): ShipState {
     orientation: { x: 0, y: 0, z: 0, w: 1 },
     fireCooldown: 0,
     alive: true,
+    spawnShieldTimer: 0,
+    shieldFlashTimer: 0,
   };
 }
 
@@ -310,5 +312,14 @@ describe('respawnShip', () => {
     expect(ship.velocity).toEqual({ x: 0, y: 0, z: 0 });
     expect(ship.orientation).toEqual({ x: 0, y: 0, z: 0, w: 1 });
     expect(ship.fireCooldown).toBe(0);
+  });
+
+  it('arms spawn shield and clears shield flash', () => {
+    const ship = makeShip();
+    ship.spawnShieldTimer = 99;
+    ship.shieldFlashTimer = 0.9;
+    respawnShip(ship, DEFAULT_CONFIG);
+    expect(ship.spawnShieldTimer).toBe(DEFAULT_CONFIG.spawnShieldDuration);
+    expect(ship.shieldFlashTimer).toBe(0);
   });
 });
