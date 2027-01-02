@@ -3,8 +3,8 @@ import type { SimConfig } from '../sim/config';
 import type { SimState } from '../sim/game';
 import type { InputState } from '../sim/input';
 import { MINE_BOB_AMPLITUDE } from '../sim/mines';
-import { projectOffscreen } from './offscreen';
-import type { OffscreenProjection } from './offscreen';
+import { projectOffscreen, projectToNdc, segmentHitsCore } from './offscreen';
+import type { OffscreenNdc, OffscreenProjection } from './offscreen';
 
 export interface OffscreenIndicators {
   sync: (camera: THREE.PerspectiveCamera, state: SimState, input: InputState) => void;
@@ -22,6 +22,7 @@ interface MarkerSlot {
   element: HTMLElement;
   color: number;
   isBoss: boolean;
+  isOccluded: boolean;
   hidden: boolean;
 }
 
@@ -38,6 +39,7 @@ function hexCss(color: number): string {
 // predicate). All markers are preallocated at creation; sync() only
 // repositions, recolours, and hides/shows them.
 export function createOffscreenIndicators(config: SimConfig): OffscreenIndicators {
+  const coreHalf = config.arena.coreHalf;
   const container = document.getElementById('hud') ?? document.body;
   const poolSize = config.minePoolSize + config.enemyPoolSize + 1 + config.pickupPoolSize;
   const slots: MarkerSlot[] = [];
@@ -45,7 +47,7 @@ export function createOffscreenIndicators(config: SimConfig): OffscreenIndicator
     const element = document.createElement('div');
     element.className = 'offscreen-marker hidden';
     container.appendChild(element);
-    slots.push({ element, color: -1, isBoss: false, hidden: true });
+    slots.push({ element, color: -1, isBoss: false, isOccluded: false, hidden: true });
   }
 
   const right = new THREE.Vector3();
@@ -53,6 +55,7 @@ export function createOffscreenIndicators(config: SimConfig): OffscreenIndicator
   const forward = new THREE.Vector3();
   const target = new THREE.Vector3();
   const projection: OffscreenProjection = { visible: false, ndcX: 0, ndcY: 0 };
+  const ndc: OffscreenNdc = { ndcX: 0, ndcY: 0 };
 
   function hideSlot(slot: MarkerSlot): void {
     if (!slot.hidden) {
@@ -65,8 +68,9 @@ export function createOffscreenIndicators(config: SimConfig): OffscreenIndicator
     for (const slot of slots) hideSlot(slot);
   }
 
-  // Show the next free slot for `target` if it projects off-screen.
-  // Returns true when a slot was consumed.
+  // Show the next free slot for `target` if it projects off-screen or
+  // is on-screen but occluded by the core cube. Returns true when a
+  // slot was consumed.
   function show(
     cursor: number,
     tanHalfFovY: number,
@@ -78,18 +82,43 @@ export function createOffscreenIndicators(config: SimConfig): OffscreenIndicator
     isBoss: boolean,
   ): boolean {
     if (cursor >= slots.length) return false;
-    projectOffscreen(target, camera.position, right, up, forward, tanHalfFovY, aspect, projection);
-    if (!projection.visible) return false;
     const slot = slots[cursor];
     if (!slot) return false;
-    const x = width / 2 + projection.ndcX * (width / 2);
-    const y = height / 2 - projection.ndcY * (height / 2);
-    // The glyph points up at rotate(0); atan2(dx, -dy) turns it
-    // toward the clamped position on every edge.
-    const degrees = (Math.atan2(x - width / 2, -(y - height / 2)) * 180) / Math.PI;
-    // GPU-composited only: translate3d (no left/top layout thrashing)
-    // then re-centre on the marker's own box, then rotate.
-    slot.element.style.transform = `translate3d(${x}px, ${y}px, 0) translate(-50%, -50%) rotate(${degrees}deg)`;
+    projectOffscreen(target, camera.position, right, up, forward, tanHalfFovY, aspect, projection);
+    let transform: string;
+    let occluded = false;
+    if (projection.visible) {
+      const x = width / 2 + projection.ndcX * (width / 2);
+      const y = height / 2 - projection.ndcY * (height / 2);
+      // The glyph points up at rotate(0); atan2(dx, -dy) turns it
+      // toward the clamped position on every edge.
+      const degrees = (Math.atan2(x - width / 2, -(y - height / 2)) * 180) / Math.PI;
+      // GPU-composited only: translate3d (no left/top layout thrashing)
+      // then re-centre on the marker's own box, then rotate.
+      transform = `translate3d(${x}px, ${y}px, 0) translate(-50%, -50%) rotate(${degrees}deg)`;
+    } else {
+      // On-screen: only mark it when the camera->target segment hits
+      // the core, so the diamond floats at the target's true
+      // projection over the core face.
+      if (!projectToNdc(target, camera.position, right, up, forward, tanHalfFovY, aspect, ndc)) return false;
+      if (Math.abs(ndc.ndcX) > 1 || Math.abs(ndc.ndcY) > 1) return false;
+      if (
+        Math.abs(camera.position.x) <= coreHalf.x &&
+        Math.abs(camera.position.y) <= coreHalf.y &&
+        Math.abs(camera.position.z) <= coreHalf.z
+      ) return false;
+      if (!segmentHitsCore(camera.position, target, coreHalf)) return false;
+      const px = width / 2 + ndc.ndcX * (width / 2);
+      const py = height / 2 - ndc.ndcY * (height / 2);
+      // Screen-aligned diamond: no rotate().
+      transform = `translate3d(${px}px, ${py}px, 0) translate(-50%, -50%)`;
+      occluded = true;
+    }
+    slot.element.style.transform = transform;
+    if (slot.isOccluded !== occluded) {
+      slot.isOccluded = occluded;
+      slot.element.classList.toggle('occluded', occluded);
+    }
     if (slot.color !== color) {
       slot.color = color;
       const css = hexCss(color);

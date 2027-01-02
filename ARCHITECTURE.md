@@ -436,8 +436,24 @@ bobbed centre, the boss is larger with a ring, and colours match the
 renderers (mine `0xff2244`, gold `0xffcc00`, skirmisher `0xff8800`,
 lancer `0xff00ff`, boss `0xff8800`, repair `0x00ff66`, overcharge
 `0x00ffff`). Shown only during active play
-(`input.locked && !state.dying && !state.gameOver`); on-screen
-targets get no marker (3D models / PIP 2 / reticle cover them).
+(`input.locked && !state.dying && !state.gameOver`); visible
+on-screen targets get no marker (3D models / PIP 2 / reticle cover
+them), but an on-screen target occluded by the core gets a dimmed
+diamond instead. Occlusion requires `depth > 0` and
+`|ndcX| <= 1 && |ndcY| <= 1` (off-screen edge arrows take precedence;
+a target consumes at most one pool slot) and a camera→centre segment
+— camera, not ship nose, to the bobbed centre for mines — hitting the
+exact `coreHalf` AABB with no radius growth. The diamond is
+screen-aligned (no `rotate()`), dimmed via `.offscreen-marker.occluded`
+(`opacity: 0.65`), placed at the target's true projected position
+floating over the core face in the target's colour, with the boss
+keeping its larger size/ring. The pure helpers `projectToNdc`
+(unclamped NDC) and `segmentHitsCore` (slab test re-implemented in
+`offscreen.ts`, same semantics as `hasLineOfSight` in
+`src/sim/enemies.ts`: endpoint inside counts, grazing counts as
+blocked) implement the test; `projectOffscreen` is unchanged.
+Occluded markers share the same 29-slot pool, iteration order, and
+active-play gating.
 
 12 emissive face planes; outer faces have `LineSegments` grids (spacing 4 u,
 each line split into segments between adjacent grid points), core faces

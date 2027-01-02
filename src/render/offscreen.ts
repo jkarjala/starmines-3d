@@ -18,6 +18,11 @@ export interface OffscreenProjection {
   ndcY: number;
 }
 
+export interface OffscreenNdc {
+  ndcX: number;
+  ndcY: number;
+}
+
 function isFiniteVec(v: OffscreenVec3): boolean {
   return Number.isFinite(v.x) && Number.isFinite(v.y) && Number.isFinite(v.z);
 }
@@ -131,4 +136,100 @@ export function projectOffscreen(
   out.ndcX = x * scale;
   out.ndcY = y * scale;
   out.visible = true;
+}
+
+// Project `target` relative to `cameraPosition` into unclamped camera NDC.
+// On success writes ndcX = x / (depth * tanHalfFovY * aspect) and
+// ndcY = y / (depth * tanHalfFovY) into `out` and returns true. Returns
+// false — leaving `out` untouched — for invalid input (non-finite values,
+// tanHalfFovY <= 0, aspect <= 0), depth <= 0, or a non-finite result
+// (e.g. overflow for a tiny depth with a large lateral offset).
+export function projectToNdc(
+  target: OffscreenVec3,
+  cameraPosition: OffscreenVec3,
+  right: OffscreenVec3,
+  up: OffscreenVec3,
+  forward: OffscreenVec3,
+  tanHalfFovY: number,
+  aspect: number,
+  out: OffscreenNdc,
+): boolean {
+  if (
+    !Number.isFinite(tanHalfFovY) ||
+    !Number.isFinite(aspect) ||
+    tanHalfFovY <= 0 ||
+    aspect <= 0 ||
+    !isFiniteVec(target) ||
+    !isFiniteVec(cameraPosition) ||
+    !isFiniteVec(right) ||
+    !isFiniteVec(up) ||
+    !isFiniteVec(forward)
+  ) {
+    return false;
+  }
+
+  const relX = target.x - cameraPosition.x;
+  const relY = target.y - cameraPosition.y;
+  const relZ = target.z - cameraPosition.z;
+  const depth = relX * forward.x + relY * forward.y + relZ * forward.z;
+  const x = relX * right.x + relY * right.y + relZ * right.z;
+  const y = relX * up.x + relY * up.y + relZ * up.z;
+
+  if (depth <= 0) {
+    return false;
+  }
+  const ndcX = x / (depth * tanHalfFovY * aspect);
+  const ndcY = y / (depth * tanHalfFovY);
+  if (!Number.isFinite(ndcX) || !Number.isFinite(ndcY)) {
+    return false;
+  }
+  out.ndcX = ndcX;
+  out.ndcY = ndcY;
+  return true;
+}
+
+// Slab test: does segment from->to intersect the core AABB [-h, h]^3 at
+// exact coreHalf? An endpoint inside the box counts as a hit, as does
+// grazing contact (face / edge / corner). Same semantics as
+// hasLineOfSight in src/sim/enemies.ts, with the return inverted.
+export function segmentHitsCore(
+  from: OffscreenVec3,
+  to: OffscreenVec3,
+  coreHalf: OffscreenVec3,
+): boolean {
+  if (
+    Math.abs(from.x) <= coreHalf.x && Math.abs(from.y) <= coreHalf.y && Math.abs(from.z) <= coreHalf.z
+  ) {
+    return true;
+  }
+  if (
+    Math.abs(to.x) <= coreHalf.x && Math.abs(to.y) <= coreHalf.y && Math.abs(to.z) <= coreHalf.z
+  ) {
+    return true;
+  }
+  let tmin = 0;
+  let tmax = 1;
+  for (let axis = 0; axis < 3; axis++) {
+    const start = axis === 0 ? from.x : axis === 1 ? from.y : from.z;
+    const end = axis === 0 ? to.x : axis === 1 ? to.y : to.z;
+    const h = axis === 0 ? coreHalf.x : axis === 1 ? coreHalf.y : coreHalf.z;
+    const d = end - start;
+    if (Math.abs(d) < 1e-12) {
+      // Parallel to this slab: outside it means the segment misses.
+      if (start < -h || start > h) return false;
+      continue;
+    }
+    let t1 = (-h - start) / d;
+    let t2 = (h - start) / d;
+    if (t1 > t2) {
+      const tmp = t1;
+      t1 = t2;
+      t2 = tmp;
+    }
+    if (t1 > tmin) tmin = t1;
+    if (t2 < tmax) tmax = t2;
+    // Empty interval: the segment misses the box.
+    if (tmin > tmax) return false;
+  }
+  return true;
 }
