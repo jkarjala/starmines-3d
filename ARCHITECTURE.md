@@ -410,6 +410,11 @@ Audio: rising pickup chime and a distance-scaled tractor hum
 (`src/audio/soundMath.ts`, `src/audio/sound.ts`).
 
 ## Rendering
+
+Camera vertical FOV is compensated above 16:9 via
+`src/render/cameraFraming.ts` to cap horizontal FOV; aspects ≤ 16:9
+(portrait/narrow) keep 75°.
+
 12 emissive face planes; outer faces have `LineSegments` grids (spacing 4 u,
 each line split into segments between adjacent grid points), core faces
 have no grid. Outer grids are cyan (`0x00ffff`); outer borders are
