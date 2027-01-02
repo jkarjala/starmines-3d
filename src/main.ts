@@ -13,6 +13,7 @@ import { computeLogoPaused, computeLogoVisible, createHud, reticleToNdc } from '
 import { createLogo } from './render/logo';
 import { createLaserRenderer } from './render/lasers';
 import { createMineRenderer } from './render/mines';
+import { createOffscreenIndicators } from './render/offscreenIndicators';
 import { createPickupRenderer } from './render/pickups';
 import { createScene } from './render/scene';
 import { createShipRenderer } from './render/ship';
@@ -54,6 +55,7 @@ const enemyRenderer = createEnemyRenderer(scene, config);
 const pickupRenderer = createPickupRenderer(scene, config);
 const chaseCamera = createChaseCamera(camera, config.arena);
 const hud = createHud(config);
+const offscreenIndicators = createOffscreenIndicators(config);
 const sightline = createSightline(scene, config);
 const pip = createPip(scene, config);
 const particleRenderer = createParticleRenderer(scene, camera);
@@ -627,6 +629,9 @@ function frame(now: number): void {
     updateAim(renderPos, renderQuat);
   }
   hud.sync(state, input, hasStarted, pauseTextTopFraction);
+  // After the chase camera update above so camera.position/matrixWorld
+  // are current for the edge-arrow projection.
+  offscreenIndicators.sync(camera, state, input);
   coreHud.sync(state);
   sightline.sync(renderPos, renderQuat, state, input);
   pip.sync(state, input);

@@ -415,6 +415,30 @@ Camera vertical FOV is compensated above 16:9 via
 `src/render/cameraFraming.ts` to cap horizontal FOV; aspects ≤ 16:9
 (portrait/narrow) keep 75°.
 
+Off-screen target indicators (`src/render/offscreenIndicators.ts`,
+pure projection in THREE-free `src/render/offscreen.ts`):
+camera-relative (chase camera pose, not ship-forward) DOM arrows for
+every active threat/pickup outside the frustum — mines (incl. gold
+carriers and boss-launched supply mines), hunters, the boss, and
+pickup pods; enemy bolts and orbiting/launched boss mines are
+excluded. `projectOffscreen` takes the camera's `matrixWorld` basis
+(right/up columns, forward as the negated column 2 since cameras
+look down −Z, refreshed with `updateMatrixWorld()` after
+`chaseCamera.update()`) and the live `camera.fov`/`aspect`; targets
+behind the camera are flipped and the NDC direction is scaled
+uniformly onto a ±0.92 edge ring so arrows slide along the edges
+instead of bunching in the corners. One preallocated
+`<div class="offscreen-marker">` per pool slot
+(`minePoolSize + enemyPoolSize + 1 boss + pickupPoolSize` = 29),
+positioned by `translate3d` + `translate(-50%, -50%) rotate(deg)`
+with a `clip-path` glyph and `drop-shadow` glow; mines use their
+bobbed centre, the boss is larger with a ring, and colours match the
+renderers (mine `0xff2244`, gold `0xffcc00`, skirmisher `0xff8800`,
+lancer `0xff00ff`, boss `0xff8800`, repair `0x00ff66`, overcharge
+`0x00ffff`). Shown only during active play
+(`input.locked && !state.dying && !state.gameOver`); on-screen
+targets get no marker (3D models / PIP 2 / reticle cover them).
+
 12 emissive face planes; outer faces have `LineSegments` grids (spacing 4 u,
 each line split into segments between adjacent grid points), core faces
 have no grid. Outer grids are cyan (`0x00ffff`); outer borders are
